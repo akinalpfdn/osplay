@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  iPad as a display: <a href="https://testflight.apple.com/join/P19BeWpg">join the TestFlight beta</a>
+  iPad as a display: <a href="https://apps.apple.com/us/app/osplay-second-screen/id6827344106">Download For Ipad</a>
 </p>
 
 <p align="center">
