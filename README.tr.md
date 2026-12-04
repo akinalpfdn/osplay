@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  iPad'i ekran olarak kullanmak için: <a href="https://testflight.apple.com/join/P19BeWpg">TestFlight betasına katılın</a>
+  iPad'i ekran olarak kullanmak için: <a href="https://apps.apple.com/us/app/osplay-second-screen/id6827344106">Ipad İçin İndir</a>
 </p>
 
 <p align="center">
