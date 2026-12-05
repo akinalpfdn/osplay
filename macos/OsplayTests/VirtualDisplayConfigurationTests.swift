@@ -77,6 +77,24 @@ struct VirtualDisplayConfigurationTests {
         #expect(try make(pixelSize: DisplaySize(width: 1365, height: 768)).crispHiDPIResolution == nil)
     }
 
+    @Test(
+        "Sharp text, more space looks like ¾ of the monitor at a 2× backing, and is one of the modes",
+        arguments: [
+            (DisplaySize(width: 1920, height: 1080), DisplaySize(width: 1440, height: 810)),
+            (DisplaySize(width: 2560, height: 1440), DisplaySize(width: 1920, height: 1080)),
+        ])
+    func scaledResolution(monitor: DisplaySize, points: DisplaySize) throws {
+        let configuration = try make(pixelSize: monitor)
+        let scaled = try #require(configuration.scaledHiDPIResolution)
+        #expect(scaled.points == points)
+        #expect(scaled.pixels == DisplaySize(width: points.width * 2, height: points.height * 2))
+        #expect(configuration.modes.contains(scaled.points), "the window server gets the mode it has to back")
+        #expect(
+            scaled.pixels.width <= configuration.maximumPixelSize.width
+                && scaled.pixels.height <= configuration.maximumPixelSize.height)
+        #expect(try make(pixelSize: monitor, isHiDPI: false).scaledHiDPIResolution == nil)
+    }
+
     @Test("The crisp HiDPI resolution has a backing equal to the remote monitor")
     func crispResolution() throws {
         let crisp = try #require(try make().crispHiDPIResolution)

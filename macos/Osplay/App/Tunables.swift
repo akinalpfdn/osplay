@@ -15,7 +15,10 @@ extension Tunables {
         static let refreshRateRange = 24.0...240.0
         /// "Looks like" sizes offered as fractions of the remote monitor's native pixel size.
         /// macOS adds its own standard sizes on top of these.
-        static let looksLikeScaleFactors: [Double] = [1.0, 0.75, 0.5]
+        static let looksLikeScaleFactors: [Double] = [1.0, scaledHiDPIFactor, 0.5]
+        /// The "sharp text, more space" choice: HiDPI at this fraction of the monitor, rendered at
+        /// twice that and scaled down to the stream, as macOS does for scaled modes on a monitor.
+        static let scaledHiDPIFactor = 0.75
         /// How long to wait for a new display's modes to become visible to the app.
         static let readinessTimeout: Duration = .seconds(3)
         static let readinessPollInterval: Duration = .milliseconds(50)

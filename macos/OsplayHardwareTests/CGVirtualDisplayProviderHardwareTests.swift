@@ -86,6 +86,22 @@ struct CGVirtualDisplayProviderHardwareTests {
         #expect(try await Self.waitUntil { handle.currentResolution()?.pixels == crisp.pixels })
     }
 
+    @Test(
+        "Sharp text, more space is offered and activates on 1080p and 1440p monitors",
+        arguments: [DisplaySize(width: 1920, height: 1080), DisplaySize(width: 2560, height: 1440)])
+    func activatesScaledHiDPI(monitor: DisplaySize) async throws {
+        let provider = CGVirtualDisplayProvider()
+        defer { provider.destroyAll() }
+        let handle = try provider.createDisplay(configuration(index: 0, pixelSize: monitor, refreshRate: 59.951))
+        let scaled = try #require(handle.configuration.scaledHiDPIResolution)
+
+        try await handle.waitUntilReady()
+        try handle.activate(scaled)
+
+        #expect(try await Self.waitUntil { handle.currentResolution()?.pixels == scaled.pixels })
+        #expect(handle.currentResolution()?.points == scaled.points)
+    }
+
     @Test("The native one-point-per-pixel resolution activates on a HiDPI display")
     func activatesNativeResolution() async throws {
         let provider = CGVirtualDisplayProvider()
@@ -153,6 +169,29 @@ struct CGVirtualDisplayProviderHardwareTests {
         #expect(try await Self.waitUntil { Self.onlineDisplays().contains(recreated.displayID) })
 
         #expect(CGDisplayBounds(recreated.displayID).origin == origin)
+    }
+
+    @Test(
+        "The display's colours are sRGB, so capture's BT.709 conversion leaves them as they are",
+        arguments: [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0], [1.0, 1.0, 1.0], [0.5, 0.5, 0.5]])
+    func colorSpaceIsSRGB(components: [Double]) async throws {
+        let provider = CGVirtualDisplayProvider()
+        defer { provider.destroyAll() }
+        let handle = try provider.createDisplay(configuration(index: 0))
+        try await handle.waitUntilReady()
+        let displaySpace = CGDisplayCopyColorSpace(handle.displayID)
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let color = try #require(
+            CGColor(colorSpace: displaySpace, components: components.map { CGFloat($0) } + [1]))
+
+        let converted = try #require(color.converted(to: sRGB, intent: .relativeColorimetric, options: nil))
+        let channels = try #require(converted.components).prefix(3)
+
+        let spaceName = displaySpace.name.map { $0 as String } ?? "unnamed"
+        print("colour \(components) on \(spaceName) -> sRGB \(Array(channels))")
+        for (expected, actual) in zip(components, channels) {
+            #expect(abs(expected - Double(actual)) < 0.02)
+        }
     }
 
     @Test("Duplicate identities and a third display are refused")

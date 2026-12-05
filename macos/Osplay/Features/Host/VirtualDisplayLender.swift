@@ -115,11 +115,14 @@ final class VirtualDisplayLender: DisplayLending {
     static func initialResolution(
         for monitor: MonitorDescription, choice: HiDPIChoice, configuration: VirtualDisplayConfiguration
     ) -> DisplayResolution {
+        if choice == .scaled, let scaled = configuration.scaledHiDPIResolution {
+            return scaled
+        }
         let wantsHiDPI =
             switch choice {
             case .automatic: monitor.scalePercent >= Tunables.Host.hiDPIMinimumScalePercent
             case .always: true
-            case .never: false
+            case .scaled, .never: false
             }
         if wantsHiDPI, let crisp = configuration.crispHiDPIResolution {
             return crisp
