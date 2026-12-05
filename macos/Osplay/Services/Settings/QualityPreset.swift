@@ -30,6 +30,8 @@ enum HiDPIChoice: String, CaseIterable, Codable, Sendable, Identifiable {
     case automatic
     /// Sharp text at half the size ("looks like" half the pixels).
     case always
+    /// Sharp text at three quarters of the size, scaled down to the monitor (DECISIONS.md, 2026-12-05).
+    case scaled
     /// One point per pixel: the most space.
     case never
 

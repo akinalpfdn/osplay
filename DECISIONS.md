@@ -797,3 +797,10 @@ choices the plan leaves open are logged here.
 **Why:** Extending a Mac needs virtual displays, which macOS offers only through the private `CGVirtualDisplay` class, and the sound permission check uses private TCC functions; App Review rejects private API (guideline 2.5.1). Store apps must be sandboxed, which very likely blocks the usbmuxd socket the iPad cable uses. A display-only Mac build would split the Mac app in two and raise "why can't it extend" questions.
 **Trade-offs:** Mac users find Osplay only through GitHub and the README.
 **Revisit if:** macOS gains a public virtual display API, or users ask for a store Mac app that only acts as a display.
+
+## 2026-12-05 — "Sharp text, more space": scaled HiDPI on the Mac's virtual displays
+**Chosen:** User decision: a fourth resolution choice per viewer. The display looks like three quarters of the remote monitor (1440×810 on 1080p, 1920×1080 on 1440p), the window server renders it at twice that, and capture scales it down to the monitor, as macOS does for scaled modes on a real monitor. The virtual display's colour profile is left as it is.
+**Alternatives:** Keeping the user's resolution from System Settings across reconnects; setting sRGB chromaticities on the virtual display, as a tester's report suggested.
+**Why:** On a 1080p or 1440p viewer, one point per pixel gives thin, soft text (macOS has no subpixel smoothing) and the crisp 2× mode leaves too little space. The ¾ mode was already offered but every connection reset it. A hardware test measured the virtual display's default colours as identical to sRGB (primaries, white and 50 % grey), so the colour change would have changed nothing.
+**Trade-offs:** 2.25 times the pixels to render and capture; the stream itself stays at the monitor's size, so the bitrate does not change.
+**Revisit if:** Users want any System Settings resolution to persist, or a colour shift is measured on real hardware.
