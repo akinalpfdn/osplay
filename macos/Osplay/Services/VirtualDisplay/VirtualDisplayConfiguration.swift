@@ -123,6 +123,15 @@ struct VirtualDisplayConfiguration: Hashable, Sendable {
         return DisplayResolution(points: half, pixels: pixelSize, refreshRate: refreshRate)
     }
 
+    /// HiDPI at three quarters of the monitor: a 1920×1080 monitor looks like 1440×810, rendered at
+    /// 2880×1620 and captured at the monitor's size. Sharper text than one point per pixel on a
+    /// low-density monitor, more space than the crisp mode, at the cost of a larger capture.
+    var scaledHiDPIResolution: DisplayResolution? {
+        guard isHiDPI else { return nil }
+        let points = pixelSize.scaled(by: Tunables.VirtualDisplay.scaledHiDPIFactor)
+        return DisplayResolution(points: points, pixels: points.scaled(by: 2), refreshRate: refreshRate)
+    }
+
     /// Half the monitor in whole points, which may be odd: a MacBook panel at "More Space" is
     /// 3420×2214 pixels, so its crisp mode looks like 1710×1107. Rounding that to an even 1108 gave a
     /// 3420×2216 backing that matched nothing. Nil when the monitor itself has an odd side.

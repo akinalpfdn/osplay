@@ -78,6 +78,32 @@ struct VirtualDisplayLenderTests {
         #expect(provider.handles[0].activated.map(\.points) == [DisplaySize(width: 1280, height: 720)])
     }
 
+    @Test("Sharp text, more space starts a 1080p monitor at 1440×810 rendered at 2880×1620")
+    func scaledChoiceStartsAtThreeQuarters() async throws {
+        let provider = FakeVirtualDisplayProvider()
+        let lender = VirtualDisplayLender(provider: provider, arrange: { _ in })
+        let monitor = MonitorDescription(
+            id: 0, widthPixels: 1920, heightPixels: 1080, refreshMillihertz: 60_000, physicalWidthMillimeters: 527,
+            physicalHeightMillimeters: 296, scalePercent: 100, name: "Monitor")
+
+        _ = try await lender.lend([monitor], peerID: Data("peer".utf8), hiDPI: .scaled, arrangement: [])
+
+        #expect(provider.handles[0].activated.map(\.points) == [DisplaySize(width: 1440, height: 810)])
+        #expect(provider.handles[0].activated.map(\.pixels) == [DisplaySize(width: 2880, height: 1620)])
+    }
+
+    @Test("Without the scaled mode a display falls back to the native one")
+    func scaledFallsBackToNative() async throws {
+        let provider = FakeVirtualDisplayProvider()
+        provider.hidesHiDPIModes = true
+        let lender = VirtualDisplayLender(provider: provider, arrange: { _ in })
+
+        _ = try await lender.lend(
+            [monitor(id: 0, scalePercent: 100)], peerID: Data("peer".utf8), hiDPI: .scaled, arrangement: [])
+
+        #expect(provider.handles[0].activated.map(\.pixels) == [DisplaySize(width: 2560, height: 1440)])
+    }
+
     @Test("A MacBook panel at More Space starts in its crisp mode (3420×2214 looks like 1710×1107)")
     func oddHalfSizeStartsCrisp() async throws {
         let provider = FakeVirtualDisplayProvider()

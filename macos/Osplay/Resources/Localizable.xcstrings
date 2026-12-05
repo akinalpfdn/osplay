@@ -3062,13 +3062,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drag each monitor to where it stands on your desk; while connected the displays move at once, otherwise the next connection uses the new layout. Automatic resolution follows that monitor's own scaling."
+            "value" : "Drag each monitor to where it stands on your desk; while connected the displays move at once, otherwise the next connection uses the new layout. Automatic resolution follows that monitor's own scaling. Sharp text, more space draws three quarters of the monitor at double density: sharper on a 1080p or 1440p monitor, with more work for the Mac."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Her monitörü masanızda durduğu yere sürükleyin; bağlıyken ekranlar hemen taşınır, değilse bir sonraki bağlantı yeni düzeni kullanır. Otomatik çözünürlük, o monitörün kendi ölçeğini izler."
+            "value" : "Her monitörü masanızda durduğu yere sürükleyin; bağlıyken ekranlar hemen taşınır, değilse bir sonraki bağlantı yeni düzeni kullanır. Otomatik çözünürlük, o monitörün kendi ölçeğini izler. Keskin yazı, geniş alan, monitörün dörtte üçünü iki kat yoğunlukta çizer: 1080p ya da 1440p bir monitörde daha keskindir, Mac'e daha çok iş düşer."
           }
         }
       }
@@ -3086,6 +3086,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Daha fazla alan"
+          }
+        }
+      }
+    },
+    "settings.hiDPI.scaled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sharp text, more space"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keskin yazı, geniş alan"
           }
         }
       }
