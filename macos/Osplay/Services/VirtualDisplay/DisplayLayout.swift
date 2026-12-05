@@ -41,21 +41,87 @@ enum DisplayLayout {
         }
     }
 
-    /// `saved` when it describes exactly these monitors at these sizes, otherwise the default row.
+    /// `saved` when it describes exactly these monitors, otherwise the default row. When sizes
+    /// changed (another resolution choice) every monitor keeps its place relative to its saved
+    /// neighbours: starting at the main display, each one is attached again to the neighbour it
+    /// touched, on the same side and with the touching edge kept, so a chain to the left of or above
+    /// the main display stays in order and connected.
     static func arrangement(
         for monitors: [(id: UInt8, name: String, size: CGSize)], saved: [ArrangedMonitor], main: CGSize
     ) -> [ArrangedMonitor] {
-        let matches =
-            saved.count == monitors.count
-            && monitors.allSatisfy { monitor in saved.contains { $0.id == monitor.id && $0.size == monitor.size } }
-        guard matches else { return defaultArrangement(for: monitors, main: main) }
-        return monitors.compactMap { monitor in
-            saved.first { $0.id == monitor.id }.map { saved in
-                var arranged = saved
-                arranged.name = monitor.name
-                return arranged
+        let pairs = monitors.compactMap { monitor in saved.first { $0.id == monitor.id }.map { (monitor, $0) } }
+        guard saved.count == monitors.count, pairs.count == monitors.count else {
+            return defaultArrangement(for: monitors, main: main)
+        }
+        let frames =
+            pairs.allSatisfy { $0.0.size == $0.1.size }
+            ? Dictionary(uniqueKeysWithValues: pairs.map { ($0.0.id, $0.1.frame) })
+            : reattached(pairs.map { (id: $0.0.id, saved: $0.1.frame, size: $0.0.size) }, main: main)
+        return pairs.compactMap { monitor, _ in
+            frames[monitor.id].map {
+                ArrangedMonitor(id: monitor.id, name: monitor.name, size: monitor.size, origin: $0.origin)
             }
         }
+    }
+
+    /// New frames for monitors at new sizes, placed outwards from the main display through the
+    /// saved layout's neighbours. A monitor that touched nothing placed is snapped from its saved origin.
+    private static func reattached(
+        _ monitors: [(id: UInt8, saved: CGRect, size: CGSize)], main: CGSize
+    ) -> [UInt8: CGRect] {
+        let mainFrame = CGRect(origin: .zero, size: main)
+        // Saved and new frames of everything placed so far; the main display does not change.
+        var placed: [(saved: CGRect, new: CGRect)] = [(mainFrame, mainFrame)]
+        var result: [UInt8: CGRect] = [:]
+        var pending = monitors
+        while !pending.isEmpty {
+            let found = pending.indices.lazy.compactMap { index in
+                placed.lazy.compactMap { anchor in
+                    attached(pending[index].saved, size: pending[index].size, to: anchor)
+                }.first.map { (index: index, frame: $0) }
+            }.first
+            let monitor = pending.remove(at: found?.index ?? pending.startIndex)
+            let start = found?.frame ?? CGRect(origin: monitor.saved.origin, size: monitor.size)
+            let others = placed.map(\.new)
+            let overlaps = others.contains { $0.intersects(start.insetBy(dx: 0.5, dy: 0.5)) }
+            let frame = found == nil || overlaps ? snap(start, among: others) : start
+            result[monitor.id] = frame
+            placed.append((monitor.saved, frame))
+        }
+        return result
+    }
+
+    /// Where a monitor saved at `saved` lands at `size` when it touched `anchor` along an edge: on the
+    /// same side of the anchor's new frame, the shared edge kept, the offset along it kept as far as
+    /// the edges still overlap. Nil when the saved frames did not touch.
+    private static func attached(
+        _ saved: CGRect, size: CGSize, to anchor: (saved: CGRect, new: CGRect)
+    ) -> CGRect? {
+        let overlapsVertically = saved.minY < anchor.saved.maxY && saved.maxY > anchor.saved.minY
+        let overlapsHorizontally = saved.minX < anchor.saved.maxX && saved.maxX > anchor.saved.minX
+        let y = min(
+            max(anchor.new.minY + saved.minY - anchor.saved.minY, anchor.new.minY - size.height + 1),
+            anchor.new.maxY - 1)
+        let x = min(
+            max(anchor.new.minX + saved.minX - anchor.saved.minX, anchor.new.minX - size.width + 1),
+            anchor.new.maxX - 1)
+        let origin: CGPoint
+        if overlapsVertically, isLevel(saved.maxX, anchor.saved.minX) {
+            origin = CGPoint(x: anchor.new.minX - size.width, y: y)
+        } else if overlapsVertically, isLevel(saved.minX, anchor.saved.maxX) {
+            origin = CGPoint(x: anchor.new.maxX, y: y)
+        } else if overlapsHorizontally, isLevel(saved.maxY, anchor.saved.minY) {
+            origin = CGPoint(x: x, y: anchor.new.minY - size.height)
+        } else if overlapsHorizontally, isLevel(saved.minY, anchor.saved.maxY) {
+            origin = CGPoint(x: x, y: anchor.new.maxY)
+        } else {
+            return nil
+        }
+        return CGRect(origin: origin, size: size)
+    }
+
+    private static func isLevel(_ a: CGFloat, _ b: CGFloat) -> Bool {
+        abs(a - b) < 0.5
     }
 
     /// The four positions where `moving` touches `target`, sliding along the shared edge as little
