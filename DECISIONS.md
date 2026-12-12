@@ -804,3 +804,10 @@ choices the plan leaves open are logged here.
 **Why:** On a 1080p or 1440p viewer, one point per pixel gives thin, soft text (macOS has no subpixel smoothing) and the crisp 2× mode leaves too little space. The ¾ mode was already offered but every connection reset it. A hardware test measured the virtual display's default colours as identical to sRGB (primaries, white and 50 % grey), so the colour change would have changed nothing.
 **Trade-offs:** 2.25 times the pixels to render and capture; the stream itself stays at the monitor's size, so the bitrate does not change.
 **Revisit if:** Users want any System Settings resolution to persist, or a colour shift is measured on real hardware.
+
+## 2026-12-12 — Windows host: a GPU choice for the virtual displays, not an encoder choice (issue #64)
+**Chosen:** User decision: diagnostics for every encoder start (capture GPU, each encoder with the step and HRESULT at which it refused, the PC's GPUs with or without an H.264 encoder, and a hint), and a "Virtual display GPU" setting (Automatic by default, which keeps the driver's default) that sets the Virtual Display Driver's GPU friendly name. While another session streams, new monitors keep that session's GPU, since the helper takes one GPU for every device.
+**Alternatives:** Letting the user pick the encoder; switching the GPU automatically when no encoder accepts the capture.
+**Why:** Capture runs on the GPU the virtual display is attached to, and an encoder only accepts a device of its own GPU, so picking an encoder of another GPU cannot work; the GPU that renders the displays is what decides. Every encoder is already tried. Switching automatically could break setups that work today, and on a PC with an integrated and a discrete GPU the cause is not yet measured (the reporter's diagnostics will show it).
+**Trade-offs:** The user has to find and choose the setting; the driver matching the name against the adapter description is not yet verified on a two-GPU PC.
+**Revisit if:** Diagnostics show the driver ignores the name, or reports show the same failure often enough to pick a GPU with an encoder automatically.

@@ -402,7 +402,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         try
         {
             (EngineResult started, EngineHost? host) = await EngineHost
-                .StartAsync(_dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _sharePort, _settings.StreamSize.Box())
+                .StartAsync(
+                    _dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _sharePort, _settings.StreamSize.Box(),
+                    _settings.VirtualDisplayGpu)
                 .ConfigureAwait(true);
             if (host is null)
             {
@@ -510,7 +512,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         try
         {
             (EngineResult started, EngineHost? host) = await EngineHost
-                .StartUsbAsync(_dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(), device)
+                .StartUsbAsync(
+                    _dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(),
+                    _settings.VirtualDisplayGpu, device)
                 .ConfigureAwait(true);
             if (host is null)
             {
@@ -589,7 +593,8 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         {
             (EngineResult started, EngineHost? host) = await EngineHost
                 .StartAccessoryAsync(
-                    _dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(), watcher, accessory)
+                    _dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(),
+                    _settings.VirtualDisplayGpu, watcher, accessory)
                 .ConfigureAwait(true);
             if (host is null)
             {

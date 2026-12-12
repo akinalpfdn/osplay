@@ -24,13 +24,23 @@ win::Expected<std::vector<std::wstring>, DisplayError>
 VirtualDisplayHub::create_monitors(const void* owner,
                                    std::span<const VirtualMonitorConfig> configs) {
     using Result = win::Expected<std::vector<std::wstring>, DisplayError>;
-    const std::vector<VirtualMonitorConfig> monitors(configs.begin(), configs.end());
+    std::vector<VirtualMonitorConfig> monitors(configs.begin(), configs.end());
     if (!helper::is_valid(monitors)) {
         return Result::failure(DisplayError::InvalidArgument);
     }
     const std::scoped_lock lock(mutex_);
     if (const auto released = release(owner); !released) {
         return Result::failure(released.error());
+    }
+    // Every device renders on one GPU. While another session's monitors run, new ones join that
+    // GPU, so a GPU chosen meanwhile in Settings takes effect once no other session streams.
+    for (const Slot& slot : slots_) {
+        if (slot.owner != nullptr) {
+            for (VirtualMonitorConfig& monitor : monitors) {
+                monitor.gpu_name = slot.config.gpu_name;
+            }
+            break;
+        }
     }
     std::vector<std::size_t> picked;
     for (std::size_t index = 0; index < slots_.size() && picked.size() < monitors.size(); ++index) {

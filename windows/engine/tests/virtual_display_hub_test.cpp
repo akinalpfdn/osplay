@@ -158,6 +158,32 @@ TEST(VirtualDisplayHub, ASecondSessionGetsFreeDevicesAndLeavesTheFirstAlone) {
               (std::vector<std::wstring>{L"DISPLAY1", L"DISPLAY2"}));
 }
 
+TEST(VirtualDisplayHub, AChosenGpuReachesTheHelperWhenNoOtherSessionStreams) {
+    Fixture f;
+    HubVirtualDisplays session(f.hub);
+    VirtualMonitorConfig on_radeon = config();
+    on_radeon.gpu_name = "AMD Radeon(TM) Graphics";
+
+    ASSERT_TRUE(session.create_monitors(std::vector{on_radeon}).has_value());
+
+    EXPECT_EQ(f.channel->requests[0].monitors, std::vector{on_radeon});
+}
+
+TEST(VirtualDisplayHub, ASessionStartedWhileAnotherStreamsJoinsItsGpu) {
+    Fixture f;
+    HubVirtualDisplays first(f.hub);
+    HubVirtualDisplays second(f.hub);
+    ASSERT_TRUE(first.create_monitors(std::vector{config()}).has_value());
+    f.channel->requests.clear();
+    VirtualMonitorConfig on_radeon = config(1920);
+    on_radeon.gpu_name = "AMD Radeon(TM) Graphics";
+
+    ASSERT_TRUE(second.create_monitors(std::vector{on_radeon}).has_value());
+
+    EXPECT_EQ(f.channel->requests[0].monitors, (std::vector{config(), config(1920)}))
+        << "the helper takes one GPU for every device, so the running session's GPU stays";
+}
+
 TEST(VirtualDisplayHub, ReplacingASessionsMonitorsTouchesOnlyItsDevices) {
     Fixture f;
     HubVirtualDisplays first(f.hub);

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,7 @@ namespace {
 
 using osplay::engine::CaptureStats;
 using osplay::engine::CursorImage;
+using osplay::engine::DiagnosticLevel;
 using osplay::engine::DisplayError;
 using osplay::engine::HostCorePort;
 using osplay::engine::HostFailure;
@@ -173,6 +175,11 @@ public:
     void on_capture_stats(std::uint8_t stream_id, const CaptureStats& stats) override {
         capture_stats.emplace_back(stream_id, stats);
     }
+    std::vector<std::pair<std::uint8_t, std::string>> diagnostics;
+    void on_diagnostic(std::uint8_t stream_id, DiagnosticLevel /*level*/,
+                       const std::string& message) override {
+        diagnostics.emplace_back(stream_id, message);
+    }
 };
 
 osplay_monitor monitor(std::uint8_t id = 4) {
@@ -212,6 +219,47 @@ TEST(HostOrchestrator, TheViewerMonitorBecomesTheVirtualMonitorAndTheStream) {
     ASSERT_TRUE(h.observer.streaming.has_value());
     EXPECT_EQ(h.observer.streaming->left, 1920);
     EXPECT_EQ(h.observer.streaming_displays, 1U);
+}
+
+TEST(HostOrchestrator, TheChosenGpuGoesToEveryVirtualMonitor) {
+    Harness h;
+    HostOrchestrator orchestrator(h.core, h.displays, h.pipelines, h.observer, nullptr,
+                                  kBitsPerPixel, {}, "AMD Radeon(TM) Graphics");
+    const std::vector<osplay_monitor> monitors{monitor(1), monitor(2)};
+
+    orchestrator.on_viewer_monitors(monitors);
+    orchestrator.wait_idle();
+
+    ASSERT_EQ(h.displays.created.size(), 2U);
+    EXPECT_EQ(h.displays.created[0].gpu_name, "AMD Radeon(TM) Graphics");
+    EXPECT_EQ(h.displays.created[1].gpu_name, "AMD Radeon(TM) Graphics");
+}
+
+TEST(HostOrchestrator, WithoutAChosenGpuTheDriverDefaultIsKept) {
+    Harness h;
+    HostOrchestrator orchestrator(h.core, h.displays, h.pipelines, h.observer);
+    const std::vector<osplay_monitor> monitors{monitor(4)};
+
+    orchestrator.on_viewer_monitors(monitors);
+    orchestrator.wait_idle();
+
+    ASSERT_EQ(h.displays.created.size(), 1U);
+    EXPECT_TRUE(h.displays.created[0].gpu_name.empty());
+}
+
+TEST(HostOrchestrator, APipelinesDiagnosticsReachTheObserverWithItsStream) {
+    Harness h;
+    HostOrchestrator orchestrator(h.core, h.displays, h.pipelines, h.observer);
+    const std::vector<osplay_monitor> monitors{monitor(4)};
+    orchestrator.on_viewer_monitors(monitors);
+    orchestrator.wait_idle();
+    ASSERT_NE(h.pipelines.sink, nullptr);
+
+    h.pipelines.sink->on_diagnostic(DiagnosticLevel::Warning, "Encoder refused the capture");
+
+    ASSERT_EQ(h.observer.diagnostics.size(), 1U);
+    EXPECT_EQ(h.observer.diagnostics[0].first, h.core.configured[0].stream_id);
+    EXPECT_EQ(h.observer.diagnostics[0].second, "Encoder refused the capture");
 }
 
 TEST(HostOrchestrator, AViewerGetsOnlyTheMonitorsOtherSessionsLeft) {

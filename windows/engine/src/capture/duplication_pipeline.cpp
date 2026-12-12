@@ -1,6 +1,8 @@
 #include "capture/duplication_pipeline.hpp"
 
 #include "capture/dxgi_output.hpp"
+#include "encode/encoder_report.hpp"
+#include "encode/gpu_encoders.hpp"
 #include "encode/mf_h264_encoder.hpp"
 #include "encode/nv12_converter.hpp"
 #include "engine_tunables.hpp"
@@ -22,7 +24,9 @@
 #include <array>
 #include <cstddef>
 #include <exception>
+#include <format>
 #include <future>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -77,6 +81,9 @@ struct DuplicationPipeline::Worker {
 
     std::optional<PipelineError> initialize();
     void run();
+    void diagnose(DiagnosticLevel level, const std::string& message) const {
+        sink->on_diagnostic(level, message);
+    }
 
 private:
     /// One loop iteration; false once the pipeline has failed (already reported).
@@ -93,6 +100,8 @@ private:
     void report_stats_if_due();
     [[nodiscard]] std::uint64_t core_time(std::int64_t counter) const;
     void fail(PipelineError error) const { sink->on_pipeline_failed(error); }
+    /// After every encoder refused: each GPU with whether it has an encoder, and a hint.
+    void report_gpus() const;
 };
 
 std::optional<PipelineError> DuplicationPipeline::Worker::initialize() {
@@ -112,6 +121,9 @@ std::optional<PipelineError> DuplicationPipeline::Worker::initialize() {
         return opened.error();
     }
     target = std::move(opened.value());
+    diagnose(DiagnosticLevel::Info,
+             std::format("Capturing {} on GPU {}, stream {}x{}", utf8(gdi_name.c_str()),
+                         target.adapter_name, settings.width, settings.height));
 
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = settings.width;
@@ -123,7 +135,11 @@ std::optional<PipelineError> DuplicationPipeline::Worker::initialize() {
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET;
     for (auto& texture : nv12) {
-        if (FAILED(target.device->CreateTexture2D(&desc, nullptr, &texture))) {
+        if (const HRESULT created = target.device->CreateTexture2D(&desc, nullptr, &texture);
+            FAILED(created)) {
+            diagnose(DiagnosticLevel::Warning,
+                     std::format("NV12 texture on GPU {} could not be created ({})",
+                                 target.adapter_name, hresult_text(created)));
             return PipelineError::EncoderUnavailable;
         }
     }
@@ -134,8 +150,10 @@ std::optional<PipelineError> DuplicationPipeline::Worker::initialize() {
         [this](std::span<const std::uint8_t> annexb, bool keyframe, std::int64_t sample_time) {
             // Sample times carry the core clock in 100 ns units (see encode()).
             sink->on_access_unit(annexb, keyframe, static_cast<std::uint64_t>(sample_time / 10));
-        });
+        },
+        [this](DiagnosticLevel level, const std::string& message) { diagnose(level, message); });
     if (!created) {
+        report_gpus();
         return created.error();
     }
     encoder = std::move(created.value());
@@ -145,6 +163,19 @@ std::optional<PipelineError> DuplicationPipeline::Worker::initialize() {
     stats = {};
     stats_started = performance_counter();
     return std::nullopt;
+}
+
+void DuplicationPipeline::Worker::report_gpus() const {
+    const std::vector<GpuSummary> gpus = list_gpus();
+    for (const GpuSummary& gpu : gpus) {
+        diagnose(DiagnosticLevel::Info,
+                 std::format("GPU {}: {}", gpu.name,
+                             gpu.has_h264_encoder ? "hardware H.264 encoder"
+                                                  : "no hardware H.264 encoder"));
+    }
+    if (const std::string hint = encoder_hint(target.adapter_name, gpus); !hint.empty()) {
+        diagnose(DiagnosticLevel::Warning, hint);
+    }
 }
 
 void DuplicationPipeline::Worker::run() {
@@ -399,6 +430,10 @@ DuplicationPipeline::start(const StreamSettings& settings, PipelineSink& sink) {
         worker.owner = owner;
         worker.sink = &sink;
         worker.settings = std::move(own_settings);
+        if (!scope.ready()) {
+            worker.diagnose(DiagnosticLevel::Warning,
+                            "COM or Media Foundation could not start on the capture thread");
+        }
         const auto failure =
             scope.ready() ? worker.initialize() : PipelineError::EncoderUnavailable;
         if (!failure) {

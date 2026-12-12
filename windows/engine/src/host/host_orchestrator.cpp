@@ -29,6 +29,9 @@ public:
     void on_capture_stats(const CaptureStats& stats) override {
         owner_->on_capture_stats(stream_id_, stats);
     }
+    void on_diagnostic(DiagnosticLevel level, const std::string& message) override {
+        owner_->on_diagnostic(stream_id_, level, message);
+    }
 
 private:
     HostOrchestrator* owner_; // never null; owns this output
@@ -43,10 +46,10 @@ HostOrchestrator::Stream::Stream(const osplay_stream_config& stream_config,
 HostOrchestrator::HostOrchestrator(HostCorePort& core, VirtualDisplayProvider& displays,
                                    StreamPipelineFactory& pipelines, HostObserver& observer,
                                    std::unique_ptr<StreamDump> dump, double bits_per_pixel,
-                                   StreamBox stream_box)
+                                   StreamBox stream_box, std::string gpu_name)
     : core_(&core), displays_(&displays), pipelines_(&pipelines), observer_(&observer),
       dump_(std::move(dump)), bits_per_pixel_(bits_per_pixel), stream_box_(stream_box),
-      worker_([this] { run(); }) {}
+      gpu_name_(std::move(gpu_name)), worker_([this] { run(); }) {}
 
 HostOrchestrator::~HostOrchestrator() {
     try {
@@ -221,7 +224,7 @@ bool HostOrchestrator::open_streams() {
         monitors.push_back({.width = stream.monitor.width_px,
                             .height = stream.monitor.height_px,
                             .refresh_millihertz = stream.monitor.refresh_millihertz,
-                            .gpu_name = {}});
+                            .gpu_name = gpu_name_});
     }
     const auto created = displays_->create_monitors(monitors);
     if (!created && created.error() == DisplayError::NoMonitorLeft) {
@@ -340,6 +343,11 @@ void HostOrchestrator::on_pipeline_failed(PipelineError error) {
 
 void HostOrchestrator::on_capture_stats(std::uint8_t stream_id, const CaptureStats& stats) {
     observer_->on_capture_stats(stream_id, stats);
+}
+
+void HostOrchestrator::on_diagnostic(std::uint8_t stream_id, DiagnosticLevel level,
+                                     const std::string& message) {
+    observer_->on_diagnostic(stream_id, level, message);
 }
 
 } // namespace osplay::engine
