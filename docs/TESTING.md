@@ -206,6 +206,7 @@ inside the same app and shows what that viewer hears.
 | Q3 | Copy diagnostics | Settings › Advanced → **Copy diagnostics**, paste into a text editor | Versions, settings and recent log lines; no device names, keys or IP addresses |
 | Q4 | Latency | TROUBLESHOOTING.md "Measuring latency" | Median under 40 ms wired, under 60 ms on 5 GHz Wi-Fi |
 | Q5 | One-hour session | UC1 with a video playing on one Mac display for 60 min | Memory of Osplay (Activity Monitor, Task Manager) does not grow after the first minutes; the overlay's frame rate stays the same as at the start |
+| Q6 | Virtual display GPU (Windows host) | Settings › Advanced: the picker lists Automatic and every GPU; on a PC with two GPUs choose the one with an H.264 encoder, then connect; change Quality while sharing and connect again | The displays render on the chosen GPU (Windows display settings › Advanced display) and Copy diagnostics names it; the first connection after a Quality or GPU change already uses the new value |
 
 ## Results
 
@@ -217,3 +218,4 @@ inside the same app and shows what that viewer hears.
 | 2026-10-27 | `e00a28d` | Wi-Fi | T1 (Mac → iPad A16) | Pass | The iPad listed the Mac once Local Network access was granted |
 | 2026-10-27 | `8d766c6` | Wi-Fi | A1 (Mac → Galaxy S23 Ultra) | Pass | |
 | 2026-10-27 | `ed98792` | USB, Wi-Fi off | U1 (Mac → iPad A16 over the cable) | Pass | Pulling the cable ends the session at once |
+| 2026-12-12 | `278a0f6` | Wi-Fi | Q3, Q6 on a one-GPU PC (RTX 3080): picker, Quality change takes effect on the first connection, diagnostics name the capture GPU and the accepted encoder | Pass | Q6 on a two-GPU PC (issue #64) still to run; engine ctest 342/342 |
