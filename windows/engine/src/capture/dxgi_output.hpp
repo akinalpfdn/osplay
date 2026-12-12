@@ -20,6 +20,8 @@ struct DuplicationTarget {
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
     MonitorRect rect;
+    /// The adapter's description, for the log (issue #64).
+    std::string adapter_name;
 };
 
 /// Finds the output whose GDI name is `gdi_name` (\\.\DISPLAYn) and creates a video-capable,

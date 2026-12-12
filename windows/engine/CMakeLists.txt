@@ -5,6 +5,7 @@ add_library(osplay_engine_logic STATIC
     src/discovery/txt_mapping.cpp
     src/display/dpi_scale.cpp
     src/display/virtual_display_hub.cpp
+    src/encode/encoder_report.cpp
     src/host/host_orchestrator.cpp
     src/host/stream_dump.cpp
     src/keystore/peer_list.cpp
@@ -36,6 +37,7 @@ if(WIN32)
         src/display/gdi_display_mode_applier.cpp
         src/display/pipe_helper_channel.cpp
         src/display/vdd_monitor.cpp
+        src/encode/gpu_encoders.cpp
         src/encode/mf_h264_encoder.cpp
         src/encode/nv12_converter.cpp
         src/keystore/dpapi_key_store.cpp
@@ -76,7 +78,8 @@ if(OSPLAY_CORE_BUILD_TESTS)
         tests/txt_mapping_test.cpp
         tests/pointer_shape_test.cpp
         tests/viewer_orchestrator_test.cpp
-        tests/android_usb_ids_test.cpp)
+        tests/android_usb_ids_test.cpp
+        tests/encoder_report_test.cpp)
     target_link_libraries(osplay_engine_tests PRIVATE osplay_engine_logic osplay::warnings GTest::gtest_main)
     set_target_properties(osplay_engine_tests PROPERTIES CXX_EXTENSIONS OFF)
     include(GoogleTest)

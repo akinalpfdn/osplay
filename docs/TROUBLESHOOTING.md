@@ -67,6 +67,20 @@ Sharing needs the OsplayHelper service and the Virtual Display Driver. Settings 
 which one is missing; start "OsplayHelper" in Services, or reinstall Osplay, which installs both
 again and keeps the paired devices. Logs are in `%LOCALAPPDATA%\Osplay\logs`.
 
+## Windows: sharing ends with "No hardware video encoder is available"
+
+On a PC with two GPUs (for example a processor's integrated graphics and an older graphics card),
+Windows may attach Osplay's virtual displays to the GPU without a hardware H.264 encoder. Capture
+runs on that GPU, no encoder accepts it, and the session ends.
+
+1. In **Settings › Advanced**, set **Virtual display GPU** to a GPU without "(no H.264 encoder)"
+   next to it. It applies to the next connection; while another computer views this PC, new
+   displays stay on that session's GPU.
+2. **Copy diagnostics** shows each capture's GPU, every encoder tried and why it refused, and which
+   GPUs have an encoder.
+
+The second GPU can stay on for its own monitors.
+
 ## macOS: a Windows viewer cannot connect
 
 macOS asks once whether Osplay may use the local network. If it was denied, enable Osplay in System

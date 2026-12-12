@@ -215,8 +215,8 @@ internal sealed unsafe class EngineHost : EngineSession
 
     public static Task<(EngineResult Result, EngineHost? Host)> StartAsync(
         Dispatcher dispatcher, string deviceName, uint millibitsPerPixel, ushort controlPort,
-        (uint Width, uint Height) streamBox) =>
-        StartAsync(deviceName, millibitsPerPixel, controlPort, streamBox, new EngineHost(dispatcher));
+        (uint Width, uint Height) streamBox, string gpuName) =>
+        StartAsync(deviceName, millibitsPerPixel, controlPort, streamBox, gpuName, new EngineHost(dispatcher));
 
     /// <summary>
     /// Reaches the iPad on the USB cable through the Apple Mobile Device Service; the session closes
@@ -224,8 +224,10 @@ internal sealed unsafe class EngineHost : EngineSession
     /// </summary>
     public static Task<(EngineResult Result, EngineHost? Host)> StartUsbAsync(
         Dispatcher dispatcher, string deviceName, uint millibitsPerPixel, (uint Width, uint Height) streamBox,
-        uint usbDeviceId) =>
-        StartAsync(deviceName, millibitsPerPixel, 0, streamBox, new EngineHost(dispatcher) { UsbDeviceId = usbDeviceId });
+        string gpuName, uint usbDeviceId) =>
+        StartAsync(
+            deviceName, millibitsPerPixel, 0, streamBox, gpuName,
+            new EngineHost(dispatcher) { UsbDeviceId = usbDeviceId });
 
     /// <summary>
     /// Waits on the Android accessory `accessoryId` reported by `watcher` until Osplay on the device
@@ -233,18 +235,20 @@ internal sealed unsafe class EngineHost : EngineSession
     /// </summary>
     public static Task<(EngineResult Result, EngineHost? Host)> StartAccessoryAsync(
         Dispatcher dispatcher, string deviceName, uint millibitsPerPixel, (uint Width, uint Height) streamBox,
-        EngineAndroidWatcher watcher, uint accessoryId) =>
+        string gpuName, EngineAndroidWatcher watcher, uint accessoryId) =>
         StartAsync(
-            deviceName, millibitsPerPixel, 0, streamBox,
+            deviceName, millibitsPerPixel, 0, streamBox, gpuName,
             new EngineHost(dispatcher) { AccessoryId = accessoryId }, watcher.Handle);
 
+    // gpuName: the GPU the virtual displays render on; empty for the driver's default.
     private static Task<(EngineResult Result, EngineHost? Host)> StartAsync(
         string deviceName, uint millibitsPerPixel, ushort controlPort,
-        (uint Width, uint Height) streamBox, EngineHost created, nint androidWatcher = 0)
+        (uint Width, uint Height) streamBox, string gpuName, EngineHost created, nint androidWatcher = 0)
     {
         return Native.Run(() =>
         {
             nint name = Utf8.Allocate(deviceName);
+            nint gpu = gpuName.Length == 0 ? 0 : Utf8.Allocate(gpuName);
             try
             {
                 var config = new NativeHostConfig
@@ -256,6 +260,7 @@ internal sealed unsafe class EngineHost : EngineSession
                     ControlPort = controlPort,
                     MaxStreamWidth = streamBox.Width,
                     MaxStreamHeight = streamBox.Height,
+                    GpuName = gpu,
                 };
                 var callbacks = new NativeHostCallbacks
                 {
@@ -293,6 +298,7 @@ internal sealed unsafe class EngineHost : EngineSession
             finally
             {
                 Utf8.Free(name);
+                Utf8.Free(gpu); // a no-op for 0
             }
         });
     }

@@ -22,6 +22,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -57,6 +58,9 @@ public:
     virtual void on_host_failed(HostFailure failure, std::uint32_t detail) = 0;
     /// Called on the stream's pipeline thread; must return quickly.
     virtual void on_capture_stats(std::uint8_t stream_id, const CaptureStats& stats) = 0;
+    /// A pipeline's diagnostics line (PipelineSink::on_diagnostic), on its thread.
+    virtual void on_diagnostic(std::uint8_t /*stream_id*/, DiagnosticLevel /*level*/,
+                               const std::string& /*message*/) {}
 };
 
 /// The largest stream size (DEVPLAN Phase 13c); 0 × 0 streams at the monitor's own size.
@@ -70,7 +74,8 @@ public:
     HostOrchestrator(HostCorePort& core, VirtualDisplayProvider& displays,
                      StreamPipelineFactory& pipelines, HostObserver& observer,
                      std::unique_ptr<StreamDump> dump = nullptr,
-                     double bits_per_pixel = kBitsPerPixel, StreamBox stream_box = {});
+                     double bits_per_pixel = kBitsPerPixel, StreamBox stream_box = {},
+                     std::string gpu_name = {});
     ~HostOrchestrator();
     HostOrchestrator(const HostOrchestrator&) = delete;
     HostOrchestrator& operator=(const HostOrchestrator&) = delete;
@@ -139,6 +144,7 @@ private:
                             std::int32_t x, std::int32_t y, std::uint64_t capture_time_us);
     void on_pipeline_failed(PipelineError error);
     void on_capture_stats(std::uint8_t stream_id, const CaptureStats& stats);
+    void on_diagnostic(std::uint8_t stream_id, DiagnosticLevel level, const std::string& message);
 
     HostCorePort* core_;               // never null; outlives the orchestrator
     VirtualDisplayProvider* displays_; // never null
@@ -147,6 +153,9 @@ private:
     std::unique_ptr<StreamDump> dump_;
     double bits_per_pixel_;
     StreamBox stream_box_;
+    /// The GPU the virtual monitors render on (the driver's friendly name); empty: the driver's
+    /// default.
+    std::string gpu_name_;
 
     std::map<std::uint8_t, Stream> streams_; // worker thread only
     bool monitors_added_ = false;            // worker thread only

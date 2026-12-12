@@ -17,6 +17,32 @@ public sealed partial class SettingsViewModel : ObservableObject
         Connection = connection;
         Updates = updates;
         _startsWithWindows = StartupRegistration.IsEnabled;
+        _ = LoadGpusAsync();
+    }
+
+    /// <summary>Automatic, then this PC's GPUs; filled once the engine has listed them.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<GpuOption> _gpuOptions = [new GpuOption(string.Empty, Localization.Strings.SettingsGpuAutomatic)];
+
+    /// <summary>The GPU picker's choice; a null from the picker while its list is replaced is ignored.</summary>
+    public string? SelectedGpu
+    {
+        get => Settings.VirtualDisplayGpu;
+        set
+        {
+            if (value is not null && value != Settings.VirtualDisplayGpu)
+            {
+                Settings.VirtualDisplayGpu = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    private async Task LoadGpusAsync()
+    {
+        IReadOnlyList<GpuInfo> gpus = await EngineGpus.ListAsync().ConfigureAwait(true);
+        GpuOptions = GpuOption.For(gpus, Settings.VirtualDisplayGpu);
+        OnPropertyChanged(nameof(SelectedGpu)); // the picker selects it once its item exists
     }
 
     public AppSettings Settings { get; }
@@ -118,10 +144,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }).ConfigureAwait(true);
         IReadOnlyList<string> lines = await Task.Run(() => DiagnosticsReport.RecentLogLines(AppTunables.DiagnosticsLogLines))
             .ConfigureAwait(true);
+        IReadOnlyList<GpuInfo> gpus = await EngineGpus.ListAsync().ConfigureAwait(true);
         var report = new DiagnosticsReport(
             UpdateChecker.CurrentVersion.ToString(3), coreVersion, System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             [
                 ("Quality", Settings.Quality.ToString()),
+                ("Virtual display GPU", Settings.VirtualDisplayGpu.Length == 0 ? "Automatic" : Settings.VirtualDisplayGpu),
+                ("GPUs", GpuOption.Describe(gpus)),
                 ("Stream size", Settings.StreamSize.ToString()),
                 ("Stats overlay", Settings.ShowsStatsOverlay.ToString()),
                 ("Start with Windows", StartsWithWindows.ToString()),

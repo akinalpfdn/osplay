@@ -58,6 +58,13 @@ public sealed partial class AppSettings : ObservableObject
     [ObservableProperty]
     private bool _hasShownPanel;
 
+    /// <summary>
+    /// The GPU the virtual displays render on, by the engine's GPU name; empty for the driver's default
+    /// (issue #64).
+    /// </summary>
+    [ObservableProperty]
+    private string _virtualDisplayGpu = string.Empty;
+
     /// <summary>Monitors not offered to hosts, by <see cref="MonitorKey"/>.</summary>
     [ObservableProperty]
     private IReadOnlyList<string> _excludedMonitors = [];
@@ -120,6 +127,7 @@ public sealed partial class AppSettings : ObservableObject
             PcNetworkPassword = stored.PcNetworkPassword ?? string.Empty;
             PlaysSound = stored.PlaysSound;
             HasShownPanel = stored.HasShownPanel;
+            VirtualDisplayGpu = stored.VirtualDisplayGpu ?? string.Empty;
         }
         finally
         {
@@ -133,7 +141,7 @@ public sealed partial class AppSettings : ObservableObject
             Quality, ViewerHotkey.Modifiers, ViewerHotkey.VirtualKey, ShowsStatsOverlay, ChecksForUpdates, LastUpdateCheck,
             [.. ExcludedMonitors], SwapHotkey.Modifiers, SwapHotkey.VirtualKey,
             StatsHotkey.Modifiers, StatsHotkey.VirtualKey, StreamSize, PcNetworkName, PcNetworkPassword,
-            PlaysSound, HasShownPanel);
+            PlaysSound, HasShownPanel, VirtualDisplayGpu);
         try
         {
             _ = Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -150,5 +158,6 @@ public sealed partial class AppSettings : ObservableObject
         DateTimeOffset? LastUpdateCheck, List<string>? ExcludedMonitors,
         uint SwapModifiers = 0, uint SwapKey = 0, uint StatsModifiers = 0, uint StatsKey = 0,
         StreamSizePreset StreamSize = StreamSizePreset.Hd1080, string? PcNetworkName = null,
-        string? PcNetworkPassword = null, bool PlaysSound = true, bool HasShownPanel = false);
+        string? PcNetworkPassword = null, bool PlaysSound = true, bool HasShownPanel = false,
+        string? VirtualDisplayGpu = null);
 }

@@ -151,6 +151,14 @@
             <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{x:Static res:Strings.HealthCheckWhileSharing}"
                        Style="{StaticResource Osplay.Text.Caption}" />
 
+            <TextBlock Text="{x:Static res:Strings.SettingsGpuTitle}" Style="{StaticResource Osplay.Text.Section}" />
+            <ComboBox Margin="{StaticResource Osplay.Thickness.ItemGap}" ItemsSource="{Binding GpuOptions}"
+                      DisplayMemberPath="Name" SelectedValuePath="Value"
+                      SelectedValue="{Binding SelectedGpu}"
+                      AutomationProperties.Name="{x:Static res:Strings.SettingsGpuTitle}" />
+            <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{x:Static res:Strings.SettingsGpuHint}"
+                       Style="{StaticResource Osplay.Text.Caption}" />
+
             <TextBlock Text="{x:Static res:Strings.SettingsLogs}" Style="{StaticResource Osplay.Text.Section}" />
             <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{Binding LogsFolder}"
                        Style="{StaticResource Osplay.Text.Caption}" />

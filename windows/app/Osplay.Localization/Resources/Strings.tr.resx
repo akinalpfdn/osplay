@@ -480,4 +480,19 @@
   <data name="PcNetworkQrName" xml:space="preserve">
     <value>Ağa katılmak için QR kod</value>
   </data>
+  <data name="SettingsGpuTitle" xml:space="preserve">
+    <value>Sanal ekran GPU'su</value>
+  </data>
+  <data name="SettingsGpuAutomatic" xml:space="preserve">
+    <value>Otomatik</value>
+  </data>
+  <data name="SettingsGpuNoEncoder" xml:space="preserve">
+    <value>{0} (H.264 kodlayıcısı yok)</value>
+  </data>
+  <data name="SettingsGpuMissing" xml:space="preserve">
+    <value>{0} (bulunamadı)</value>
+  </data>
+  <data name="SettingsGpuHint" xml:space="preserve">
+    <value>Bu PC'nin genişlediği ekranları çizen ve kodlayan GPU. Paylaşım “Donanım video kodlayıcısı yok” hatasıyla bitiyorsa H.264 kodlayıcısı olan bir GPU seçin. Bir sonraki bağlantıda geçerli olur.</value>
+  </data>
 </root>
