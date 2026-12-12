@@ -182,6 +182,8 @@ TEST(VirtualDisplayHub, ASessionStartedWhileAnotherStreamsJoinsItsGpu) {
 
     EXPECT_EQ(f.channel->requests[0].monitors, (std::vector{config(), config(1920)}))
         << "the helper takes one GPU for every device, so the running session's GPU stays";
+    EXPECT_EQ(second.joined_gpu(), std::optional<std::string>{""});
+    EXPECT_EQ(first.joined_gpu(), std::nullopt) << "the first session got the GPU it asked for";
 }
 
 TEST(VirtualDisplayHub, ReplacingASessionsMonitorsTouchesOnlyItsDevices) {

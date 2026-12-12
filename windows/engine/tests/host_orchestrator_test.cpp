@@ -115,6 +115,8 @@ public:
         return VirtualMonitorStatus{};
     }
     [[nodiscard]] std::size_t available_monitors() const override { return available; }
+    std::optional<std::string> joined;
+    [[nodiscard]] std::optional<std::string> joined_gpu() const override { return joined; }
 };
 
 class FakePipeline final : public StreamPipeline {
@@ -245,6 +247,22 @@ TEST(HostOrchestrator, WithoutAChosenGpuTheDriverDefaultIsKept) {
 
     ASSERT_EQ(h.displays.created.size(), 1U);
     EXPECT_TRUE(h.displays.created[0].gpu_name.empty());
+}
+
+TEST(HostOrchestrator, JoiningAnotherSessionsGpuIsLogged) {
+    Harness h;
+    h.displays.joined = "";
+    HostOrchestrator orchestrator(h.core, h.displays, h.pipelines, h.observer, nullptr,
+                                  kBitsPerPixel, {}, "AMD Radeon(TM) Graphics");
+    const std::vector<osplay_monitor> monitors{monitor(4)};
+
+    orchestrator.on_viewer_monitors(monitors);
+    orchestrator.wait_idle();
+
+    ASSERT_EQ(h.observer.diagnostics.size(), 1U);
+    EXPECT_EQ(h.observer.diagnostics[0].second,
+              "Virtual displays render on the driver's default, where another session streams; "
+              "the chosen GPU (AMD Radeon(TM) Graphics) applies once no other session streams");
 }
 
 TEST(HostOrchestrator, APipelinesDiagnosticsReachTheObserverWithItsStream) {

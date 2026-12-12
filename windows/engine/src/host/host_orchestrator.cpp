@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <format>
 #include <utility>
 
 namespace osplay::engine {
@@ -238,6 +239,16 @@ bool HostOrchestrator::open_streams() {
         return false;
     }
     monitors_added_ = true;
+    if (const auto joined = displays_->joined_gpu(); joined && !streams_.empty()) {
+        const auto named = [](const std::string& gpu) {
+            return gpu.empty() ? std::string{"the driver's default"} : gpu;
+        };
+        observer_->on_diagnostic(
+            streams_.begin()->first, DiagnosticLevel::Warning,
+            std::format("Virtual displays render on {}, where another session streams; the chosen "
+                        "GPU ({}) applies once no other session streams",
+                        named(*joined), named(gpu_name_)));
+    }
     // The viewer's scale (a Retina Mac or a 4K TV at 200%), set before capture starts since a
     // scale change restarts Desktop Duplication. Without it the monitor keeps the scale Windows
     // chose, which is still usable, so a refusal (the request is undocumented) does not end the
