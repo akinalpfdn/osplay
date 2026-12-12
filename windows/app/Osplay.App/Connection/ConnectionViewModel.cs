@@ -66,10 +66,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>After an accepted role swap: the role this PC takes once the session has closed.</summary>
     private sealed record PendingSwap(ConnectionMode Role, string PeerDeviceId, string PeerName);
 
-    /// <summary>One host session (DEVPLAN Phase 13b part SYM-03).</summary>
     /// <summary>What a host session was started with; a waiting session with other values is restarted.</summary>
     private sealed record HostSettings(uint MillibitsPerPixel, (uint Width, uint Height) StreamBox, string Gpu);
 
+    /// <summary>One host session (DEVPLAN Phase 13b part SYM-03).</summary>
     private sealed class HostEntry(EngineHost host, HostSettings settings)
     {
         public EngineHost Host { get; } = host;
