@@ -284,6 +284,24 @@ TEST(SessionEngine, RecoversFromFivePercentDatagramLossThroughNacksAndKeyframes)
     EXPECT_GE(sim.viewer.observer.frame_indices.back() + 30, sim.pushed.back());
 }
 
+TEST(SessionEngine, TheHostsLogCountsTheNacksItAnswered) {
+    Simulation sim;
+    sim.network.media_loss = 0.05;
+    sim.connect();
+    sim.run_for(seconds(12));
+    ASSERT_EQ(sim.viewer.engine.state(), SessionState::Streaming);
+
+    const std::vector<std::string>& lines = sim.host.observer.info_logs;
+    const auto summary =
+        std::ranges::find_if(lines.rbegin(), lines.rend(), [](const std::string& line) {
+            return line.find(" fps, ") != std::string::npos;
+        });
+    ASSERT_NE(summary, lines.rend());
+    EXPECT_NE(summary->find(", resent "), std::string::npos);
+    EXPECT_EQ(summary->find(", nacks 0,"), std::string::npos)
+        << "resent fragments answer NACKs, so the host counts them: " << *summary;
+}
+
 TEST(SessionEngine, HeavyLossLowersTheHostsBitrateTarget) {
     Simulation sim;
     sim.network.media_loss = 0.10;
