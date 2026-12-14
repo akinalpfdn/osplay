@@ -37,6 +37,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -102,7 +103,15 @@ public:
     void on_cursor_shape(const osplay::media::CursorShape& /*shape*/) override {}
     void on_cursor_position(const protocol::CursorPosition& /*position*/) override {}
     void on_stats(const session::SessionStats& /*stats*/) override {}
-    void on_log(session::LogLevel /*level*/, std::string_view /*message*/) override {}
+    void on_log(session::LogLevel /*level*/, std::string_view message) override {
+        update([&] { logs_.emplace_back(message); });
+    }
+    /// Whether a log line so far contains `text`.
+    bool logged(std::string_view text) {
+        const std::scoped_lock lock(mutex_);
+        return std::ranges::any_of(
+            logs_, [&](const std::string& line) { return line.find(text) != std::string::npos; });
+    }
 
     bool wait_for_state(SessionState state, std::chrono::milliseconds timeout) {
         std::unique_lock lock(mutex_);
@@ -154,6 +163,7 @@ private:
     std::optional<Error> reason_;
     std::vector<protocol::Monitor> monitors_;
     std::vector<std::uint32_t> frames_;
+    std::vector<std::string> logs_;
     bool intact_ = true;
     bool audio_configured_ = false;
     std::atomic<int> keyframe_requests_{0};
@@ -841,6 +851,53 @@ TEST(RealSessionsConnect, AHostThatNeverAnswersEndsTheViewerInsteadOfHangingIt) 
     EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(3)));
     const auto reason = observer.close_reason();
     EXPECT_TRUE(reason == Error::TimedOut || reason == Error::NetworkError);
+    EXPECT_TRUE(observer.logged("No connection to the host in") ||
+                observer.logged("Connection to IPv4 private (10/8) failed"));
+}
+
+TEST(RealSessionsConnect, ARefusedConnectionLogsTheAddressKindAndTheReason) {
+    std::uint16_t port = 0;
+    {
+        asio::io_context io;
+        asio::ip::tcp::acceptor unused(io, {asio::ip::address_v4::loopback(), 0});
+        port = unused.local_endpoint().port();
+    } // closed: nothing listens on the port any more
+    auto viewer_config = config(protocol::Role::Viewer);
+    osplay::test::SeededRandom random{6};
+    SyncObserver observer;
+    auto viewer = osplay::transport::AsioSession::create_viewer(
+        std::move(viewer_config), osplay::test::key_pair(random), random, observer, "127.0.0.1",
+        port);
+    ASSERT_TRUE(viewer.has_value());
+
+    EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(3)));
+    EXPECT_TRUE(observer.logged("Resolved the host in"));
+    EXPECT_TRUE(observer.logged("1 address: IPv4 loopback"));
+    EXPECT_TRUE(observer.logged("Connection to IPv4 loopback failed after"));
+}
+
+TEST_F(RealSessions, AViewerDialsEveryAddressOfTheHostAndUsesTheOneThatAnswers) {
+    // "localhost" resolves to 127.0.0.1 and ::1; the host's dual-stack listener answers on both.
+    asio::io_context io;
+    asio::ip::tcp::resolver resolver(io);
+    asio::error_code error;
+    const auto addresses = resolver.resolve("localhost", "1", error);
+    if (error || addresses.size() < 2) {
+        GTEST_SKIP() << "localhost resolves to a single address here";
+    }
+    auto host_session = osplay::transport::AsioSession::create_host(
+        config(protocol::Role::Host), osplay::test::key_pair(host_random), host_random,
+        host_observer, {});
+    ASSERT_TRUE(host_session.has_value());
+    host = std::move(host_session.value());
+    auto viewer_session = osplay::transport::AsioSession::create_viewer(
+        config(protocol::Role::Viewer), osplay::test::key_pair(viewer_random), viewer_random,
+        viewer_observer, "localhost", host->control_port());
+    ASSERT_TRUE(viewer_session.has_value());
+    viewer = std::move(viewer_session.value());
+
+    EXPECT_TRUE(host_observer.wait_for_monitors(seconds(5))); // the viewer got through
+    EXPECT_TRUE(viewer_observer.logged("Connected to IPv4 loopback in"));
 }
 
 TEST_F(RealSessions, StreamsFramesEndToEndOverLoopback) {
@@ -1075,6 +1132,32 @@ TEST(RealSessionsConnect, AUsbHostEndsWhenUsbmuxdIsMissing) {
     ASSERT_TRUE(host.has_value());
     EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(3)));
     EXPECT_EQ(observer.close_reason(), Error::NetworkError);
+}
+
+TEST(EndpointOrder, DescribesTheKindOfEachAddressWithoutTheAddress) {
+    using asio::ip::make_address;
+    using osplay::transport::describe_address;
+    EXPECT_EQ(describe_address(make_address("192.168.1.10")), "IPv4 private (192.168/16)");
+    EXPECT_EQ(describe_address(make_address("172.22.80.1")), "IPv4 private (172.16/12)");
+    EXPECT_EQ(describe_address(make_address("10.0.0.1")), "IPv4 private (10/8)");
+    EXPECT_EQ(describe_address(make_address("169.254.3.4")), "IPv4 link-local");
+    EXPECT_EQ(describe_address(make_address("100.101.102.103")), "IPv4 shared (100.64/10)");
+    EXPECT_EQ(describe_address(make_address("127.0.0.1")), "IPv4 loopback");
+    EXPECT_EQ(describe_address(make_address("8.8.8.8")), "IPv4 public");
+    EXPECT_EQ(describe_address(make_address("172.32.0.1")), "IPv4 public");
+    EXPECT_EQ(describe_address(make_address("fe80::643b:f89b:2fc3:de5c")), "IPv6 link-local");
+    EXPECT_EQ(describe_address(make_address("fd12:3456::1")), "IPv6 unique local");
+    EXPECT_EQ(describe_address(make_address("2001:db8::1")), "IPv6 global");
+    EXPECT_EQ(describe_address(make_address("::1")), "IPv6 loopback");
+    EXPECT_EQ(describe_address(make_address("::ffff:192.168.1.10")), "IPv4 private (192.168/16)");
+}
+
+TEST(EndpointOrder, ListsTheAddressKindsInTheOrderTheyAreTried) {
+    using asio::ip::make_address;
+    const std::vector<asio::ip::tcp::endpoint> endpoints{{make_address("192.168.1.10"), 4000},
+                                                         {make_address("fe80::1"), 4000}};
+    EXPECT_EQ(osplay::transport::describe_endpoints(endpoints),
+              "port 4000, 2 addresses: IPv4 private (192.168/16), IPv6 link-local");
 }
 
 TEST(EndpointOrder, TriesIPv4BeforeIPv6AndKeepsTheResolversOrderWithinEach) {
