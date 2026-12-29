@@ -363,6 +363,24 @@
   <data name="SettingsSwapHotkeyDetail" xml:space="preserve">
     <value>Works in any app while connected: the computer used as a display starts extending the other one, without pairing again. A new shortcut applies from the next connection.</value>
   </data>
+  <data name="ConnectHint" xml:space="preserve">
+    <value>{0} disconnects and connects again.</value>
+  </data>
+  <data name="ConnectHotkeyTaken" xml:space="preserve">
+    <value>{0} is used by another program; choose another connect shortcut in Settings.</value>
+  </data>
+  <data name="SettingsConnectHotkey" xml:space="preserve">
+    <value>Connect and disconnect</value>
+  </data>
+  <data name="SettingsConnectHotkeyDetail" xml:space="preserve">
+    <value>Works in any app while Osplay is open: disconnects from the other computer, then connects to the last one again.</value>
+  </data>
+  <data name="SettingsConnectsAtLaunch" xml:space="preserve">
+    <value>Connect when Osplay opens</value>
+  </data>
+  <data name="SettingsConnectsAtLaunchDetail" xml:space="preserve">
+    <value>Shows the last computer again as soon as it is found on the network.</value>
+  </data>
   <data name="HotkeyDuplicate" xml:space="preserve">
     <value>{0} is already Osplay's other shortcut.</value>
   </data>

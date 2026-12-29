@@ -363,6 +363,24 @@
   <data name="SettingsSwapHotkeyDetail" xml:space="preserve">
     <value>Bağlıyken her uygulamada çalışır: ekran olarak kullanılan bilgisayar, yeniden eşleştirmeden diğerini genişletmeye başlar. Yeni kısayol bir sonraki bağlantıdan itibaren geçerli olur.</value>
   </data>
+  <data name="ConnectHint" xml:space="preserve">
+    <value>{0} bağlantıyı keser ve yeniden bağlar.</value>
+  </data>
+  <data name="ConnectHotkeyTaken" xml:space="preserve">
+    <value>{0} başka bir program tarafından kullanılıyor; Ayarlar'da başka bir bağlantı kısayolu seçin.</value>
+  </data>
+  <data name="SettingsConnectHotkey" xml:space="preserve">
+    <value>Bağlan ve bağlantıyı kes</value>
+  </data>
+  <data name="SettingsConnectHotkeyDetail" xml:space="preserve">
+    <value>Osplay açıkken her uygulamada çalışır: diğer bilgisayarla bağlantıyı keser, ardından sonuncusuna yeniden bağlanır.</value>
+  </data>
+  <data name="SettingsConnectsAtLaunch" xml:space="preserve">
+    <value>Osplay açıldığında bağlan</value>
+  </data>
+  <data name="SettingsConnectsAtLaunchDetail" xml:space="preserve">
+    <value>Son bilgisayarı ağda bulunur bulunmaz yeniden gösterir.</value>
+  </data>
   <data name="HotkeyDuplicate" xml:space="preserve">
     <value>{0} zaten Osplay'in diğer kısayolu.</value>
   </data>

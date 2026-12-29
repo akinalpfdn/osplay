@@ -52,6 +52,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _autoConnectTimeout;
     private GlobalHotkey? _swapHotkey;
     private GlobalHotkey? _statsHotkey;
+    private GlobalHotkey? _connectHotkey;
+    /// <summary>Counts network changes, so only the last of a burst browses anew.</summary>
+    private int _networkChange;
     private ushort _sharePort;
     private readonly ConsoleDisplayMonitor _display = new();
     private ViewedHost? _viewedHost;
@@ -93,7 +96,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         // Modern Standby sends no suspend; the display turning off is the moment the PC sleeps.
         _display.DisplayOffChanged += off => _ = off ? SuspendForSleepAsync() : RefreshAfterWakeAsync();
-        NetworkChange.NetworkAddressChanged += (_, _) => _dispatcher.BeginInvoke(RefreshNetworkAsync);
+        NetworkChange.NetworkAddressChanged += (_, _) => _dispatcher.BeginInvoke(RefreshAfterNetworkChangeAsync);
     }
 
     [ObservableProperty]
@@ -145,6 +148,11 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>The swap shortcut is owned by another program; the button still works.</summary>
     [ObservableProperty]
     private bool _isSwapHotkeyTaken;
+
+    /// <summary>The connect shortcut is owned by another program.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectHint))]
+    private bool _isConnectHotkeyTaken;
 
     /// <summary>False when the engine library could not be loaded; everything is disabled.</summary>
     [ObservableProperty]
@@ -219,6 +227,11 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>The viewer hotkey, for hints ("Ctrl+Alt+Shift+V hides and shows the display").</summary>
     public string HotkeyHint => LocalizedText.Format(Localization.Strings.ViewerHotkeyHint, _settings.ViewerHotkey.DisplayText);
 
+    /// <summary>"Ctrl+Alt+Shift+C disconnects and connects again", or that another program owns the shortcut.</summary>
+    public string ConnectHint => LocalizedText.Format(
+        IsConnectHotkeyTaken ? Localization.Strings.ConnectHotkeyTaken : Localization.Strings.ConnectHint,
+        _settings.ConnectHotkey.DisplayText);
+
     /// <summary>Hosts to connect to.</summary>
     public ObservableCollection<DeviceItem> Devices { get; } = [];
 
@@ -238,6 +251,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _gate.Dispose();
         _autoConnectTimeout?.Dispose();
         _swapHotkey?.Dispose();
+        _connectHotkey?.Dispose();
     }
 
     /// <summary>Loads the engine state; called once after start.</summary>
@@ -255,6 +269,12 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         await RefreshMonitorsAsync().ConfigureAwait(true);
         await CheckHealthAsync().ConfigureAwait(true);
         await RefreshNetworkAsync().ConfigureAwait(true);
+        RegisterConnectHotkey();
+        if (_settings.ConnectsAtLaunch && _settings.LastHostId.Length > 0 && Mode == ConnectionMode.Off && !IsBusy)
+        {
+            Log.Write(LogLevel.Info, "Viewing starts again: Osplay connects to the last computer at launch");
+            await ViewLastHostAsync().ConfigureAwait(true);
+        }
     }
 
     /// <summary>Ends every session and withdraws the Bonjour service; called before quitting.</summary>
@@ -351,6 +371,46 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         if (_viewer is not null)
         {
             await _viewer.StopAsync().ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// The connect shortcut: ends the running viewer session, or views the last computer again. The
+    /// other computer keeps sharing, so nobody has to touch it. While this PC shares it does nothing.
+    /// </summary>
+    private async Task ToggleConnectionAsync()
+    {
+        if (IsBusy || _pendingSwap is not null || Mode == ConnectionMode.Sharing)
+        {
+            return;
+        }
+        if (_viewer is not null)
+        {
+            await DisconnectAsync().ConfigureAwait(true);
+            return;
+        }
+        await ViewLastHostAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Connects to the last viewed computer, now or as soon as it shares. Without one, viewing starts
+    /// and the user picks.
+    /// </summary>
+    private async Task ViewLastHostAsync()
+    {
+        if (Mode == ConnectionMode.Off)
+        {
+            await SwitchModeAsync(ConnectionMode.Viewing).ConfigureAwait(true);
+        }
+        if (Mode != ConnectionMode.Viewing || _viewer is not null || _settings.LastHostId.Length == 0)
+        {
+            return;
+        }
+        Status = Format(Localization.Strings.ConnectionStatusReconnecting, _settings.LastHostName);
+        _ = await AwaitHostAsync(_settings.LastHostId, null).ConfigureAwait(true);
+        if (Mode == ConnectionMode.Viewing && _viewer is null && _autoConnectDeviceId is null)
+        {
+            Status = Localization.Strings.ConnectionStatusSearching; // it could not start; the error says why
         }
     }
 
@@ -1049,6 +1109,21 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Right after sign-in Osplay may browse before Wi-Fi is up: once the addresses settled, a viewer
+    /// waiting for its host browses anew.
+    /// </summary>
+    private async Task RefreshAfterNetworkChangeAsync()
+    {
+        int change = ++_networkChange;
+        await RefreshNetworkAsync().ConfigureAwait(true);
+        await Task.Delay(AppTunables.NetworkSettleDelay).ConfigureAwait(true);
+        if (change == _networkChange && _autoConnectDeviceId is not null && !IsBusy)
+        {
+            await RefreshAfterWakeAsync().ConfigureAwait(true);
+        }
+    }
+
     /// <summary>Whether a closed viewer session should wait for its host and connect again.</summary>
     private bool ComesBack(CoreResult reason) =>
         _viewedHost is not null && !_endedByUser && Mode == ConnectionMode.Viewing &&
@@ -1062,6 +1137,14 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
         _swapHotkey = GlobalHotkey.Register(_settings.SwapHotkey, () => SwapRolesCommand.Execute(null));
         IsSwapHotkeyTaken = _swapHotkey is null;
+    }
+
+    /// <summary>The connect shortcut works for as long as Osplay runs; again after the user changed it.</summary>
+    private void RegisterConnectHotkey()
+    {
+        _connectHotkey?.Dispose();
+        _connectHotkey = GlobalHotkey.Register(_settings.ConnectHotkey, () => _ = ToggleConnectionAsync());
+        IsConnectHotkeyTaken = _connectHotkey is null;
     }
 
     /// <summary>The overlay shortcut is optional: a taken one leaves the Settings switch.</summary>
@@ -1110,6 +1193,11 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 IsStreaming = true;
                 CanSwapRoles = _pendingSwap is null;
                 RegisterStatsHotkey();
+                if (_viewedHost is { } host)
+                {
+                    _settings.LastHostName = host.Name;
+                    _settings.LastHostId = host.DeviceId;
+                }
                 _ = RefreshPeersAsync();
                 break;
             default:
@@ -1258,18 +1346,24 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 : LocalizedText.Format(Localization.Strings.PeerLastSeen, peer.LastSeen.ToLocalTime().ToString("g", CultureInfo.CurrentCulture));
             Peers.Add(new PeerItem(
                 peer.Name, detail, peer.Revoked,
-                new AsyncRelayCommand(() => ChangeAsync(PairedDevices.RevokeAsync(peer.PublicKey))),
-                new AsyncRelayCommand(() => ChangeAsync(PairedDevices.RemoveAsync(peer.PublicKey)))));
+                new AsyncRelayCommand(() => ChangeAsync(peer.Name, PairedDevices.RevokeAsync(peer.PublicKey))),
+                new AsyncRelayCommand(() => ChangeAsync(peer.Name, PairedDevices.RemoveAsync(peer.PublicKey)))));
         }
         RebuildDevices();
     }
 
-    private async Task ChangeAsync(Task<EngineResult> change)
+    private async Task ChangeAsync(string name, Task<EngineResult> change)
     {
         EngineResult result = await change.ConfigureAwait(true);
         if (result != EngineResult.Ok)
         {
             ErrorMessage = ErrorMessages.For(result);
+        }
+        else if (name == _settings.LastHostName)
+        {
+            // No longer trusted: Osplay does not go back to it by itself.
+            _settings.LastHostId = string.Empty;
+            _settings.LastHostName = string.Empty;
         }
         await RefreshPeersAsync().ConfigureAwait(true);
     }
@@ -1319,6 +1413,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 break;
             case nameof(AppSettings.SwapHotkey):
                 OnPropertyChanged(nameof(SwapHint));
+                break;
+            case nameof(AppSettings.ConnectHotkey):
+                RegisterConnectHotkey();
+                OnPropertyChanged(nameof(ConnectHint));
                 break;
             default:
                 break;

@@ -21,6 +21,9 @@ internal static class AppTunables
     /// <summary>After a role swap, how long viewing waits for the other computer to advertise itself.</summary>
     public static readonly TimeSpan SwapReconnectTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>After a network change, how long addresses may settle before a waiting viewer browses anew.</summary>
+    public static readonly TimeSpan NetworkSettleDelay = TimeSpan.FromSeconds(3);
+
     /// <summary>The log file is rolled over at this size; one older file is kept.</summary>
     public const long LogFileLimitBytes = 5 * 1024 * 1024;
 

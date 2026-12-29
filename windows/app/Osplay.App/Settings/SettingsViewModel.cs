@@ -57,25 +57,36 @@ public sealed partial class SettingsViewModel : ObservableObject
     public HotkeyGesture ViewerHotkey
     {
         get => Settings.ViewerHotkey;
-        set => Take(value, [Settings.SwapHotkey, Settings.StatsHotkey], gesture => Settings.ViewerHotkey = gesture,
-            nameof(ViewerHotkey));
+        set => Take(value, [Settings.SwapHotkey, Settings.StatsHotkey, Settings.ConnectHotkey],
+            gesture => Settings.ViewerHotkey = gesture, nameof(ViewerHotkey));
     }
 
     /// <summary>The role swap shortcut; refused when it is the viewer's.</summary>
     public HotkeyGesture SwapHotkey
     {
         get => Settings.SwapHotkey;
-        set => Take(value, [Settings.ViewerHotkey, Settings.StatsHotkey], gesture => Settings.SwapHotkey = gesture,
-            nameof(SwapHotkey));
+        set => Take(value, [Settings.ViewerHotkey, Settings.StatsHotkey, Settings.ConnectHotkey],
+            gesture => Settings.SwapHotkey = gesture, nameof(SwapHotkey));
     }
 
     /// <summary>The stats overlay shortcut; refused when it is one of the others.</summary>
     public HotkeyGesture StatsHotkey
     {
         get => Settings.StatsHotkey;
-        set => Take(value, [Settings.ViewerHotkey, Settings.SwapHotkey], gesture => Settings.StatsHotkey = gesture,
-            nameof(StatsHotkey));
+        set => Take(value, [Settings.ViewerHotkey, Settings.SwapHotkey, Settings.ConnectHotkey],
+            gesture => Settings.StatsHotkey = gesture, nameof(StatsHotkey));
     }
+
+    /// <summary>The connect shortcut; refused when it is one of the others. It applies at once.</summary>
+    public HotkeyGesture ConnectHotkey
+    {
+        get => Settings.ConnectHotkey;
+        set => Take(value, [Settings.ViewerHotkey, Settings.SwapHotkey, Settings.StatsHotkey],
+            gesture => Settings.ConnectHotkey = gesture, nameof(ConnectHotkey));
+    }
+
+    [RelayCommand]
+    private void ResetConnectHotkey() => ConnectHotkey = HotkeyGesture.DefaultConnect;
 
     [RelayCommand]
     private void ResetStatsHotkey() => StatsHotkey = HotkeyGesture.DefaultStats;
