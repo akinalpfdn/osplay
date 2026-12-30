@@ -117,7 +117,7 @@ public:
     virtual void on_access_unit(const media::CompletedFrame& frame) = 0; // viewer
     /// Viewer: a complete cursor image; the bytes are valid only during the call.
     virtual void on_cursor_shape(const media::CursorShape& shape) = 0;
-    /// Viewer: the newest cursor position (older ones are dropped).
+    /// Viewer: the newest cursor position (older ones are dropped, a repeat is passed once).
     virtual void on_cursor_position(const protocol::CursorPosition& position) = 0;
     virtual void on_stats(const SessionStats& stats) = 0;
     /// The peer asks to reverse the roles; answer with SessionEngine::answer_role_swap (later, not
@@ -176,9 +176,12 @@ public:
     configure_streams(const std::vector<protocol::StreamConfig>& streams, TimePoint now);
     /// Host: sends one encoded frame.
     [[nodiscard]] Status<Error> push_access_unit(const media::AccessUnit& unit, TimePoint now);
-    /// Host: a new cursor image for a stream; it is sent now and again after every keyframe.
+    /// Host: a new cursor image for a stream; it is sent now and again after every keyframe. One
+    /// pushed before the streams are configured is kept for its stream.
     [[nodiscard]] Status<Error> push_cursor_shape(const media::CursorShape& shape, TimePoint now);
-    /// Host: where the cursor is; positions are not retransmitted, the next one replaces it.
+    /// Host: where the cursor is. Not retransmitted; the newest is sent again after every keyframe
+    /// and at `cursor_position_repeat_delays`, so a lost last position (the cursor hidden or come
+    /// to rest) still arrives. One pushed before the streams are configured is kept as well.
     [[nodiscard]] Status<Error> push_cursor_position(const protocol::CursorPosition& position,
                                                      TimePoint now);
     /// Viewer: the decoder failed; asks the host for a keyframe (rate-limited per stream).
@@ -251,7 +254,21 @@ private:
     void start_streams_if_ready(TimePoint now);
 
     // Media channel
+    /// Host: the newest cursor of a stream, kept until the stream can send it.
+    struct HostCursor {
+        std::vector<std::uint8_t> image;
+        std::optional<media::CursorShape> shape; ///< `bgra` views `image`
+        std::optional<protocol::CursorPosition> position;
+        /// When `position` was last sent; repeats follow only a real send.
+        std::optional<TimePoint> position_sent;
+        std::size_t position_repeats = 0;
+    };
+    /// Host: where a stream's cursor is kept: with the stream, or before the streams are
+    /// configured in `early_cursors_`. Null for a stream that does not exist.
+    [[nodiscard]] HostCursor* host_cursor(std::uint8_t stream_id);
     void send_cursor_shape(const HostStream& stream);
+    void send_cursor_position(HostStream& stream, TimePoint now);
+    void repeat_cursor_positions(TimePoint now);
     void deliver_cursor_shape(const protocol::CursorShapeFragment& fragment);
     void deliver_cursor_position(const protocol::CursorPosition& position, TimePoint now);
     void send_fragments(const std::vector<protocol::VideoFragment>& fragments);
@@ -325,6 +342,7 @@ private:
     std::vector<protocol::CursorShapeFragment> cursor_fragments_;
 
     std::map<std::uint8_t, std::unique_ptr<HostStream>> host_streams_;
+    std::map<std::uint8_t, HostCursor> early_cursors_; // host, until configure_streams
     std::map<std::uint8_t, std::unique_ptr<ViewerStream>> viewer_streams_;
 
     std::unique_ptr<media::AudioEncoder> audio_encoder_; // host, while sound is sent

@@ -9,8 +9,7 @@ final class PadPresenter: FramePresenting {
     nonisolated let sink: any FrameSink
     let view: PadPresenterView
     private let onClose: () -> Void
-    private var cursorShape: CursorShape?
-    private var cursorPosition: CursorPosition?
+    private var cursor = CursorTracker()
 
     init(stream: StreamConfiguration, onClose: @escaping () -> Void) {
         view = PadPresenterView(streamSize: CGSize(width: stream.width, height: stream.height))
@@ -33,13 +32,16 @@ final class PadPresenter: FramePresenting {
     }
 
     func setCursorShape(_ shape: CursorShape) {
-        cursorShape = shape
-        view.cursorLayer.contents = CursorImage.make(shape)
+        if cursor.receive(shape) {
+            view.cursorLayer.contents = CursorImage.make(shape)
+        }
         layoutCursor()
     }
 
     func moveCursor(_ position: CursorPosition) {
-        cursorPosition = position
+        if cursor.receive(position), let shape = cursor.shape {
+            view.cursorLayer.contents = CursorImage.make(shape)
+        }
         layoutCursor()
     }
 
@@ -56,7 +58,7 @@ final class PadPresenter: FramePresenting {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let shape = cursorShape, let position = cursorPosition, position.isVisible,
+        guard let shape = cursor.shape, let position = cursor.position, position.isVisible,
             position.shapeID == shape.shapeID,
             let frame = CursorGeometry.frame(
                 position: position, shape: shape, streamSize: view.streamSize, bounds: view.bounds)

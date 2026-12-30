@@ -824,6 +824,91 @@ TEST(SessionEngine, ALostCursorShapeReturnsWhenPositionsNameIt) {
     EXPECT_EQ(sim.viewer.observer.cursor_shapes[0].second, image);
 }
 
+TEST(SessionEngine, ACursorPushedBeforeTheStreamsAreConfiguredReachesTheViewer) {
+    Simulation sim;
+    sim.connect();
+    const auto image = cursor_image(16, 16, 3);
+    ASSERT_TRUE(sim.host.engine
+                    .push_cursor_shape({.stream_id = 0,
+                                        .shape_id = 4,
+                                        .width = 16,
+                                        .height = 16,
+                                        .hotspot_x = 1,
+                                        .hotspot_y = 1,
+                                        .bgra = image},
+                                       sim.network.now)
+                    .has_value());
+    ASSERT_TRUE(sim.host.engine
+                    .push_cursor_position({.stream_id = 0,
+                                           .visible = true,
+                                           .shape_id = 4,
+                                           .x = 40,
+                                           .y = 30,
+                                           .capture_time_us = 1'000},
+                                          sim.network.now)
+                    .has_value());
+    sim.run_for(seconds(1));
+
+    ASSERT_EQ(sim.viewer.engine.state(), SessionState::Streaming);
+    ASSERT_EQ(sim.viewer.observer.cursor_shapes.size(), 1U);
+    EXPECT_EQ(sim.viewer.observer.cursor_shapes[0].second, image);
+    ASSERT_EQ(sim.viewer.observer.cursor_positions.size(), 1U);
+    EXPECT_EQ(sim.viewer.observer.cursor_positions[0].x, 40);
+    EXPECT_EQ(sim.viewer.observer.shapes_before_position[0], 1U)
+        << "the position goes out with the first keyframe, after the shape, not before it";
+}
+
+TEST(SessionEngine, ALostLastCursorPositionStillArrives) {
+    Simulation sim;
+    sim.connect();
+    sim.run_for(seconds(1));
+    sim.producing = false; // a still screen: no frame or keyframe brings the cursor along
+    ASSERT_TRUE(sim.host.engine
+                    .push_cursor_position({.stream_id = 0,
+                                           .visible = true,
+                                           .shape_id = 1,
+                                           .x = 10,
+                                           .y = 10,
+                                           .capture_time_us = 1'000},
+                                          sim.network.now)
+                    .has_value());
+    sim.run_for(milliseconds(1'000));
+    sim.network.media_loss = 1.0;
+    ASSERT_TRUE(sim.host.engine
+                    .push_cursor_position({.stream_id = 0,
+                                           .visible = false,
+                                           .shape_id = 1,
+                                           .x = 10,
+                                           .y = 10,
+                                           .capture_time_us = 2'000},
+                                          sim.network.now)
+                    .has_value());
+    sim.run_for(milliseconds(10));
+    sim.network.media_loss = 0.0;
+    sim.run_for(milliseconds(300));
+
+    ASSERT_EQ(sim.viewer.observer.cursor_positions.size(), 2U);
+    EXPECT_FALSE(sim.viewer.observer.cursor_positions[1].visible) << "the cursor is hidden";
+}
+
+TEST(SessionEngine, ARepeatedCursorPositionIsPassedOnce) {
+    Simulation sim;
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_TRUE(sim.host.engine
+                    .push_cursor_position({.stream_id = 0,
+                                           .visible = true,
+                                           .shape_id = 1,
+                                           .x = 5,
+                                           .y = 5,
+                                           .capture_time_us = 1'000},
+                                          sim.network.now)
+                    .has_value());
+    sim.run_for(seconds(2));
+
+    EXPECT_EQ(sim.viewer.observer.cursor_positions.size(), 1U);
+}
+
 TEST(SessionEngine, InvalidCursorShapesAreRejected) {
     Simulation sim;
     sim.connect();

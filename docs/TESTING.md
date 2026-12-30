@@ -34,7 +34,7 @@ app" means the installed OsplayHelper is older than the app (BUILDING.md: reinst
 |---|----------|-------|----------|
 | D1 | Mac → PC | UC1 with every PC monitor selected in the PC panel | One Mac virtual display per PC monitor, each on its monitor |
 | D2 | PC → Mac, external display | Connect an external display to the Mac; UC2 with both Mac displays selected | Two PC virtual monitors, one full screen on each Mac display |
-| D3 | PC → PC | A Windows laptop extends onto the two-monitor PC (PC panel: **Use as display**) | Two virtual monitors on the laptop, one on each PC monitor |
+| D3 | PC → PC | A Windows laptop extends onto the two-monitor PC (PC panel: **Use as display**); move the laptop's pointer onto each virtual monitor, over text and a window edge, with pointer trails off | Two virtual monitors on the laptop, one on each PC monitor; the pointer shows on the PC monitors and changes to the text beam and resize arrows (issue #56) |
 | D4 | Mac → Mac | A second Mac extends onto this Mac and its external display | One virtual display per offered display of this Mac |
 | D5 | Leaving one out | In D2, click one Mac display in the menu's picker (or one monitor in the PC panel in D1), connect | Only the selected displays get a virtual display; the choice is still there after quitting and starting Osplay again |
 | D6 | Viewer display unplugged | During D2, unplug the Mac's external display | Only that stream ends: its PC virtual monitor goes away, the other keeps streaming |

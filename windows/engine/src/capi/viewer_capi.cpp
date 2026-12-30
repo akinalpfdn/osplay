@@ -243,6 +243,12 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     callbacks.on_stream_stopped = [](void* context, uint8_t stream_id) {
         viewer_of(context)->orchestrator->on_stream_stopped(stream_id);
     };
+    callbacks.on_cursor_shape = [](void* context, const osplay_cursor_shape* shape) {
+        viewer_of(context)->orchestrator->on_cursor_shape(*shape);
+    };
+    callbacks.on_cursor_position = [](void* context, const osplay_cursor_position* position) {
+        viewer_of(context)->orchestrator->on_cursor_position(*position);
+    };
     callbacks.on_audio_config = [](void* context, const osplay_audio_config* config) {
         auto* self = viewer_of(context);
         if (!self->audio.configure(*config) && self->callbacks.on_log != nullptr) {

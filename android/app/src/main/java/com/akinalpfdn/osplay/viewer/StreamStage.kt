@@ -30,11 +30,11 @@ class StreamStage(
     private var shape: StreamShape? = null
     private var decoder: VideoDecoding? = null
     private var requestKeyframe: () -> Unit = {}
-    private var cursorImage: CursorImage? = null
+    private val cursorTracker = CursorTracker<CursorImage>()
     private val cursorState = MutableStateFlow<CursorState?>(null)
     private val shapeState = MutableStateFlow<StreamShape?>(null)
 
-    private class CursorImage(val shapeId: Int, val bitmap: Bitmap, val hotspotX: Int, val hotspotY: Int)
+    private class CursorImage(val bitmap: Bitmap, val hotspotX: Int, val hotspotY: Int)
 
     /** The stream's shape while one runs; the viewer screen fits the video into it. */
     val stream: StateFlow<StreamShape?> = shapeState.asStateFlow()
@@ -57,7 +57,7 @@ class StreamStage(
             shapeState.value = null
         }
         cursorState.value = null
-        cursorImage = null
+        cursorTracker.clear()
     }
 
     fun decode(data: ByteArray, keyframe: Boolean, captureTimeUs: Long) {
@@ -75,15 +75,16 @@ class StreamStage(
             (a shl 24) or (r shl 16) or (g shl 8) or b
         }
         val bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).apply { isPremultiplied = true }
-        cursorImage = CursorImage(shapeId, bitmap, hotspotX, hotspotY)
+        show(cursorTracker.shape(shapeId, CursorImage(bitmap, hotspotX, hotspotY)))
     }
 
     fun moveCursor(visible: Boolean, shapeId: Int, x: Int, y: Int) {
-        val image = cursorImage
-        cursorState.value = if (visible && image != null && image.shapeId == shapeId) {
-            CursorState(image.bitmap, x, y, image.hotspotX, image.hotspotY)
-        } else {
-            null
+        show(cursorTracker.move(visible, shapeId, x, y))
+    }
+
+    private fun show(placement: CursorTracker.Placement<CursorImage>?) {
+        cursorState.value = placement?.let {
+            CursorState(it.image.bitmap, it.x, it.y, it.image.hotspotX, it.image.hotspotY)
         }
     }
 
