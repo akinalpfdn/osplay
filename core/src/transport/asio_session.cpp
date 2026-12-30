@@ -64,6 +64,9 @@ constexpr std::size_t kLinkMediaBudget = std::size_t{1024} * 1024;
 constexpr std::uint16_t kLinkMediaPort = 1;
 /// How long a closing pipe stream waits for its threads before leaving one stuck in the pipe.
 constexpr auto kPipeThreadGrace = std::chrono::milliseconds(500);
+/// Viewer: IPv6 addresses are dialled this long after the IPv4 ones (RFC 8305's connection attempt
+/// delay), so a working IPv4 address still wins over an IPv6 link-local one that drops packets.
+constexpr auto kIpv6ConnectDelay = std::chrono::milliseconds(250);
 
 /// A BytePipe run as an asio stream with one operation in flight per direction: a reader thread
 /// and a writer thread block in the pipe and post their completions to the I/O thread. Their state
@@ -263,7 +266,7 @@ public:
           local_(io_),
 #endif
           media_(io_), resolver_(io_), timer_(io_), connect_timer_(io_), attempt_timer_(io_),
-          options_(options),
+          options_(options), observer_(&observer),
           engine_(std::move(config), std::move(identity), random, observer, *this) {
     }
 
@@ -318,75 +321,134 @@ public:
     }
 
     void start_viewer(const std::string& host, std::uint16_t port, Microseconds connect_timeout) {
+        connect_started_ = std::chrono::steady_clock::now();
+        resolving_ = true;
         start_connect_timer(connect_timeout);
         resolver_.async_resolve(
             host, std::to_string(port),
-            [this, connect_timeout](const asio::error_code& error,
-                                    const tcp::resolver::results_type& results) {
+            [this](const asio::error_code& error, const tcp::resolver::results_type& results) {
+                resolving_ = false;
                 if (connect_timed_out_) {
                     return; // already reported
                 }
                 if (error || results.empty()) {
+                    log(session::LogLevel::Warning,
+                        "Could not resolve the host after " + elapsed_ms(connect_started_) + ": " +
+                            (error ? error.message() : std::string("no addresses")));
                     connect_timer_.cancel();
                     engine_.on_transport_closed(Error::NetworkError);
                     return;
                 }
-                order_endpoints(results, connect_timeout);
-                connect_to(0);
+                order_endpoints(results);
+                log(session::LogLevel::Info, "Resolved the host in " +
+                                                 elapsed_ms(connect_started_) + " to " +
+                                                 describe_endpoints(endpoints_));
+                connect_all();
             });
         start_thread();
     }
 
-    /// IPv4 first (prefer_ipv4), each address with its share of the timeout, so one that drops
-    /// connections cannot hold the others back.
-    void order_endpoints(const tcp::resolver::results_type& results, Microseconds connect_timeout) {
+    /// IPv4 first (prefer_ipv4); connect_all dials them in that order.
+    void order_endpoints(const tcp::resolver::results_type& results) {
         endpoints_.clear();
         for (const auto& entry : results) {
             endpoints_.push_back(entry.endpoint());
         }
         prefer_ipv4(endpoints_);
-        attempt_timeout_ = connect_timeout / static_cast<std::int64_t>(endpoints_.size());
     }
 
-    void connect_to(std::size_t index) {
-        if (closed_ || connect_timed_out_) {
+    /// Dials every address at once and keeps the first connection: a host with several adapters
+    /// (a virtual switch, a VPN) may resolve to an address this computer cannot reach, and waiting
+    /// for it in turn used up the connect timeout (issue #68). IPv6 starts kIpv6ConnectDelay later,
+    /// or as soon as every IPv4 attempt has failed.
+    void connect_all() {
+        attempts_.clear();
+        attempts_.resize(endpoints_.size());
+        failed_attempts_ = 0;
+        started_attempts_ = 0;
+        ipv4_count_ = static_cast<std::size_t>(std::ranges::count_if(
+            endpoints_, [](const tcp::endpoint& endpoint) { return endpoint.address().is_v4(); }));
+        if (ipv4_count_ == 0 || ipv4_count_ == endpoints_.size()) {
+            start_attempts(0, endpoints_.size());
             return;
         }
-        if (index >= endpoints_.size()) {
+        start_attempts(0, ipv4_count_);
+        attempt_timer_.expires_after(kIpv6ConnectDelay);
+        attempt_timer_.async_wait([this](const asio::error_code& error) {
+            if (!error) {
+                start_ipv6_attempts();
+            }
+        });
+    }
+
+    void start_ipv6_attempts() {
+        if (closed_ || connect_timed_out_ || connected_ || started_attempts_ == endpoints_.size()) {
+            return;
+        }
+        attempt_timer_.cancel();
+        start_attempts(ipv4_count_, endpoints_.size());
+    }
+
+    void start_attempts(std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            attempts_[index] = std::make_unique<tcp::socket>(io_);
+            ++started_attempts_;
+            const tcp::endpoint endpoint = endpoints_[index];
+            attempts_[index]->async_connect(endpoint,
+                                            [this, index, endpoint](const asio::error_code& error) {
+                                                on_attempt(index, endpoint, error);
+                                            });
+        }
+    }
+
+    void on_attempt(std::size_t index, const tcp::endpoint& endpoint,
+                    const asio::error_code& error) {
+        if (closed_ || connect_timed_out_ || connected_) {
+            return; // already reported, or another address connected first
+        }
+        if (error) {
+            log(session::LogLevel::Warning,
+                "Connection to " + describe_address(endpoint.address()) + " failed after " +
+                    elapsed_ms(connect_started_) + ": " + error.message());
+            attempts_[index].reset();
+            ++failed_attempts_;
+            if (failed_attempts_ < started_attempts_) {
+                return;
+            }
+            if (started_attempts_ < endpoints_.size()) {
+                start_ipv6_attempts(); // every IPv4 address refused: no reason to wait
+                return;
+            }
             connect_timer_.cancel();
             engine_.on_transport_closed(Error::NetworkError);
             return;
         }
-        asio::error_code ignored;
-        control_.close(ignored);
-        attempt_timer_.expires_after(attempt_timeout_);
-        attempt_timer_.async_wait([this](const asio::error_code& error) {
-            if (!error) {
-                asio::error_code closing;
-                control_.close(closing); // aborts this attempt; its handler tries the next address
+        log(session::LogLevel::Info, "Connected to " + describe_address(endpoint.address()) +
+                                         " in " + elapsed_ms(connect_started_));
+        connected_ = true;
+        connect_timer_.cancel();
+        attempt_timer_.cancel();
+        control_ = std::move(*attempts_[index]);
+        attempts_[index].reset();
+        close_attempts();
+        asio::error_code open_error;
+        const bool v4 = endpoint.protocol() == tcp::v4();
+        if (!open_udp(v4 ? udp::v4() : udp::v6(), open_error)) {
+            engine_.on_transport_closed(Error::NetworkError);
+            return;
+        }
+        on_control_connected();
+    }
+
+    /// Aborts the attempts still waiting; their handlers see `connected_`, `closed_` or
+    /// `connect_timed_out_` and return.
+    void close_attempts() {
+        for (const auto& attempt : attempts_) {
+            if (attempt) {
+                asio::error_code ignored;
+                attempt->close(ignored);
             }
-        });
-        const tcp::endpoint endpoint = endpoints_[index];
-        control_.async_connect(endpoint,
-                               [this, index, endpoint](const asio::error_code& connect_error) {
-                                   attempt_timer_.cancel();
-                                   if (closed_ || connect_timed_out_) {
-                                       return; // already reported
-                                   }
-                                   if (connect_error) {
-                                       connect_to(index + 1);
-                                       return;
-                                   }
-                                   connected_ = true;
-                                   connect_timer_.cancel();
-                                   asio::error_code open_error;
-                                   const bool v4 = endpoint.protocol() == tcp::v4();
-                                   if (!open_udp(v4 ? udp::v4() : udp::v6(), open_error)) {
-                                       engine_.on_transport_closed(Error::NetworkError);
-                                       return;
-                                   }
-                                   on_control_connected();
-                               });
+        }
     }
 
     /// Stream link, viewer: listens on the loopback port, where usbmuxd delivers the host's
@@ -596,6 +658,7 @@ public:
         timer_.cancel();
         connect_timer_.cancel();
         attempt_timer_.cancel();
+        close_attempts();
         resolver_.cancel();
         // Let queued control data (Error, Bye) leave before the FIN; media is no longer wanted.
         drop_queued_media();
@@ -636,14 +699,48 @@ private:
                 return; // cancelled, or the connection is up
             }
             connect_timed_out_ = true;
+            log_connect_timeout();
             asio::error_code ignored;
             resolver_.cancel();
+            attempt_timer_.cancel();
+            close_attempts();
             control_.close(ignored); // aborts async_connect
 #ifndef _WIN32
             local_.close(ignored);
 #endif
             engine_.on_transport_closed(Error::TimedOut);
         });
+    }
+
+    void log(session::LogLevel level, const std::string& message) {
+        observer_->on_log(level, message);
+    }
+
+    static std::string elapsed_ms(std::chrono::steady_clock::time_point since) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - since)
+                                  .count()) +
+               " ms";
+    }
+
+    /// Which step the connect timeout caught: issue #68's viewer only ever logged TIMED_OUT.
+    void log_connect_timeout() {
+        std::string message = "No connection to the host in " + elapsed_ms(connect_started_);
+        if (resolving_) {
+            message += ": the host name was still resolving";
+        } else {
+            std::string waiting;
+            for (std::size_t index = 0; index < attempts_.size(); ++index) {
+                if (attempts_[index]) {
+                    waiting += (waiting.empty() ? "" : ", ") +
+                               describe_address(endpoints_[index].address());
+                }
+            }
+            if (!waiting.empty()) {
+                message += ": no answer from " + waiting;
+            }
+        }
+        log(session::LogLevel::Warning, message);
     }
 
     void read_usbmux_header() {
@@ -964,9 +1061,16 @@ private:
     tcp::resolver resolver_;
     asio::steady_timer timer_;
     asio::steady_timer connect_timer_;     // viewer: until the TCP connection is up
-    asio::steady_timer attempt_timer_;     // viewer: one address's share of the connect timeout
+    asio::steady_timer attempt_timer_;     // viewer: until the IPv6 addresses are dialled
     std::vector<tcp::endpoint> endpoints_; // viewer: the host's addresses, IPv4 first
-    Microseconds attempt_timeout_{};
+    // Viewer, connecting (I/O thread only): one socket per address dialled, null before it is
+    // dialled and once it failed or connected; the winner moves into `control_`.
+    std::vector<std::unique_ptr<tcp::socket>> attempts_;
+    std::size_t ipv4_count_ = 0;
+    std::size_t started_attempts_ = 0;
+    std::size_t failed_attempts_ = 0;
+    std::chrono::steady_clock::time_point connect_started_; // for the log
+    bool resolving_ = false;
     bool connected_ = false;         // I/O thread only
     bool connect_timed_out_ = false; // I/O thread only
     std::array<std::uint8_t, kReadBufferBytes> read_buffer_{};
@@ -991,6 +1095,7 @@ private:
     std::uint16_t media_port_ = 0;
     Microseconds tick_interval_{2'000};
     TransportOptions options_;
+    session::SessionObserver* observer_; // never null; outlives the session
     session::SessionEngine engine_;
     std::promise<void> finished_;
     std::atomic<std::thread::id> io_thread_id_;
