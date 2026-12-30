@@ -60,6 +60,22 @@ private struct GeneralSettings: View {
                 .font(Theme.Typography.caption)
                 .foregroundStyle(Theme.Colors.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            LabeledContent("settings.connectHotkey") {
+                VStack(alignment: .trailing, spacing: Theme.Spacing.small) {
+                    HotkeyRecorder(hotkey: viewModel.settings.connectHotkey, record: viewModel.recordConnectHotkey)
+                    Button("settings.hotkey.reset", action: viewModel.resetConnectHotkey)
+                        .buttonStyle(.link)
+                }
+            }
+            Text("settings.connectHotkey.description")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.Colors.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle("settings.connectsAtLaunch", isOn: Bindable(viewModel.settings).connectsAtLaunch)
+            Text("settings.connectsAtLaunch.description")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.Colors.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Toggle("settings.playsSound", isOn: Bindable(viewModel.settings).playsSound)
             Text("settings.playsSound.description")
                 .font(Theme.Typography.caption)

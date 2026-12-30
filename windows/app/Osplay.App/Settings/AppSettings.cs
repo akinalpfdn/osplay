@@ -34,6 +34,21 @@ public sealed partial class AppSettings : ObservableObject
     [ObservableProperty]
     private HotkeyGesture _statsHotkey = HotkeyGesture.DefaultStats;
 
+    /// <summary>Disconnects from the computer being viewed, or connects to the last one again.</summary>
+    [ObservableProperty]
+    private HotkeyGesture _connectHotkey = HotkeyGesture.DefaultConnect;
+
+    /// <summary>When Osplay opens, it views the last computer again as soon as that one shares.</summary>
+    [ObservableProperty]
+    private bool _connectsAtLaunch;
+
+    /// <summary>The device id of the last computer viewed; empty when there is none.</summary>
+    [ObservableProperty]
+    private string _lastHostId = string.Empty;
+
+    [ObservableProperty]
+    private string _lastHostName = string.Empty;
+
     [ObservableProperty]
     private bool _showsStatsOverlay;
 
@@ -128,6 +143,12 @@ public sealed partial class AppSettings : ObservableObject
             PlaysSound = stored.PlaysSound;
             HasShownPanel = stored.HasShownPanel;
             VirtualDisplayGpu = stored.VirtualDisplayGpu ?? string.Empty;
+            ConnectHotkey = stored.ConnectKey == 0
+                ? HotkeyGesture.DefaultConnect
+                : new HotkeyGesture(stored.ConnectModifiers, stored.ConnectKey);
+            ConnectsAtLaunch = stored.ConnectsAtLaunch;
+            LastHostId = stored.LastHostId ?? string.Empty;
+            LastHostName = stored.LastHostName ?? string.Empty;
         }
         finally
         {
@@ -141,7 +162,8 @@ public sealed partial class AppSettings : ObservableObject
             Quality, ViewerHotkey.Modifiers, ViewerHotkey.VirtualKey, ShowsStatsOverlay, ChecksForUpdates, LastUpdateCheck,
             [.. ExcludedMonitors], SwapHotkey.Modifiers, SwapHotkey.VirtualKey,
             StatsHotkey.Modifiers, StatsHotkey.VirtualKey, StreamSize, PcNetworkName, PcNetworkPassword,
-            PlaysSound, HasShownPanel, VirtualDisplayGpu);
+            PlaysSound, HasShownPanel, VirtualDisplayGpu, ConnectHotkey.Modifiers, ConnectHotkey.VirtualKey,
+            ConnectsAtLaunch, LastHostId, LastHostName);
         try
         {
             _ = Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -159,5 +181,6 @@ public sealed partial class AppSettings : ObservableObject
         uint SwapModifiers = 0, uint SwapKey = 0, uint StatsModifiers = 0, uint StatsKey = 0,
         StreamSizePreset StreamSize = StreamSizePreset.Hd1080, string? PcNetworkName = null,
         string? PcNetworkPassword = null, bool PlaysSound = true, bool HasShownPanel = false,
-        string? VirtualDisplayGpu = null);
+        string? VirtualDisplayGpu = null, uint ConnectModifiers = 0, uint ConnectKey = 0,
+        bool ConnectsAtLaunch = false, string? LastHostId = null, string? LastHostName = null);
 }

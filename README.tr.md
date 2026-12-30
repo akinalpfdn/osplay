@@ -152,6 +152,7 @@ keşfi, eşleşmeyi, şifrelemeyi ve protokolü yürütür; ayrıntılar:
 | Ekranları gizle ya da göster (ekran olarak kullanılan bilgisayarda) | ⌃⌥⌘V | Ctrl+Alt+Shift+V |
 | Rolleri değiştir | ⌃⌥⌘S | Ctrl+Alt+Shift+S |
 | İstatistik katmanı | ⌃⌥⌘I | Ctrl+Alt+Shift+I |
+| Bağlantıyı kes ya da son bilgisayara yeniden bağlan (ekran olarak kullanılan bilgisayarda) | ⌃⌥⌘C | Ctrl+Alt+Shift+C |
 
 ## Sık sorulan sorular
 

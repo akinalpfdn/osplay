@@ -24,6 +24,36 @@ struct AppSettingsTests {
         #expect(!settings.showsStatsOverlay)
         #expect(settings.playsSound, "a Mac plays the other computer's sound unless the user turns it off")
         #expect(settings.hiDPIChoice(for: "abc") == .automatic)
+        #expect(!settings.connectsAtLaunch, "connecting at launch stays off until the user turns it on")
+        #expect(settings.connectHotkey == Tunables.Viewer.connectHotkey)
+        #expect(settings.lastHost == nil)
+    }
+
+    @Test("should keep the connect settings and the last computer across a restart")
+    func connectSettingsPersist() throws {
+        let defaults = try freshDefaults()
+        let settings = AppSettings(defaults: defaults)
+        settings.connectsAtLaunch = true
+        settings.connectHotkey = Hotkey(keyCode: UInt32(kVK_ANSI_J), modifiers: [.control, .command])
+        settings.lastHost = LastHost(deviceID: "a1b2", name: "Studio PC")
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.connectsAtLaunch)
+        #expect(reloaded.connectHotkey == settings.connectHotkey)
+        #expect(reloaded.lastHost == LastHost(deviceID: "a1b2", name: "Studio PC"))
+    }
+
+    @Test("should forget the last computer only when that computer is revoked")
+    func forgetsOnlyTheRevokedHost() throws {
+        let defaults = try freshDefaults()
+        let settings = AppSettings(defaults: defaults)
+        settings.lastHost = LastHost(deviceID: "a1b2", name: "Studio PC")
+
+        settings.forgetLastHost("ffff")
+        #expect(settings.lastHost?.deviceID == "a1b2")
+        settings.forgetLastHost("a1b2")
+        #expect(settings.lastHost == nil)
+        #expect(AppSettings(defaults: defaults).lastHost == nil)
     }
 
     @Test("Every setting survives a restart")

@@ -37,6 +37,7 @@ struct OsplayApp: App {
             let showsOnboarding = onboardingModel.needsAttention
             if showsOnboarding { onboarding.show() }
             firstLaunchMenu.launched(showsOnboarding: showsOnboarding)
+            connection.launched()
             Task { await updates.checkIfDue() }
         }
         #if DEBUG

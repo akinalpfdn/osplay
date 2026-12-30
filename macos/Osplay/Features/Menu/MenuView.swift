@@ -32,7 +32,9 @@ struct MenuView: View {
                     connection: connection, quality: $settings.qualityPreset, streamSize: $settings.streamSize,
                     swapHotkey: settings.swapHotkey)
             case .viewing:
-                ViewingSection(connection: connection, hotkey: settings.viewerHotkey, swapHotkey: settings.swapHotkey)
+                ViewingSection(
+                    connection: connection, hotkey: settings.viewerHotkey, swapHotkey: settings.swapHotkey,
+                    connectHotkey: settings.connectHotkey)
             }
 
             if let error = connection.error {
@@ -354,10 +356,19 @@ private struct ViewingSection: View {
     let connection: ConnectionViewModel
     let hotkey: Hotkey
     let swapHotkey: Hotkey
+    let connectHotkey: Hotkey
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             DisplayPicker(connection: connection)
+            Text(
+                connection.connectHotkeyUnavailable
+                    ? "menu.connect.hotkeyTaken \(connectHotkey.displayText)"
+                    : "menu.connect.hint \(connectHotkey.displayText)"
+            )
+            .font(Theme.Typography.caption)
+            .foregroundStyle(Theme.Colors.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             Text("menu.nearby")
                 .font(Theme.Typography.sectionTitle)
                 .foregroundStyle(Theme.Colors.secondary)

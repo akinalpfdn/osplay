@@ -22,6 +22,7 @@ Record each run in the table at the end: date, build, network (wired or Wi-Fi ba
 | S4 | Hide and show | Viewer shortcut (⌃⌥⌘V / Ctrl+Alt+Shift+V) twice | Displays hide and come back; the host's bitrate drops to almost zero while hidden |
 | S5 | Role swap | Swap shortcut (⌃⌥⌘S / Ctrl+Alt+Shift+S) in S1, then again | UC1 becomes UC2 and back, about 4 s each, no pairing code |
 | S6 | Revoke | Settings › Devices → **Revoke** during a session | The session ends at once; the next connection is refused without a code |
+| S7 | Connect shortcut and connecting at launch | On the viewer: connect shortcut (⌃⌥⌘C / Ctrl+Alt+Shift+C) during S1 or S2, then again; turn on Settings › **Connect when Osplay opens**, quit Osplay on the viewer and open it again; revoke the host and press the shortcut | The first press disconnects, the second connects to the same computer without touching it; with the setting on the viewer connects by itself after it opens (off by default); after the revoke the shortcut only starts viewing; on the host the shortcut does nothing |
 
 ## Every direction and every monitor
 

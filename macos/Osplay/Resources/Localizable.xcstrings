@@ -1769,6 +1769,40 @@
         }
       }
     },
+    "menu.connect.hint %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ disconnects from the computer you view, or connects to the last one again."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ izlediğiniz bilgisayarla bağlantıyı keser ya da sonuncusuna yeniden bağlanır."
+          }
+        }
+      }
+    },
+    "menu.connect.hotkeyTaken %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is used by another app; choose another connect shortcut in Settings."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ başka bir uygulama tarafından kullanılıyor; Ayarlar'da başka bir bağlantı kısayolu seçin."
+          }
+        }
+      }
+    },
     "menu.coreVersion %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2848,6 +2882,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu Mac"
+          }
+        }
+      }
+    },
+    "settings.connectHotkey" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect and disconnect"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlan ve bağlantıyı kes"
+          }
+        }
+      }
+    },
+    "settings.connectHotkey.description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Works in any app while Osplay is open: while this Mac is used as a display it disconnects, otherwise it connects to the last computer again."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osplay açıkken her uygulamada çalışır: bu Mac ekran olarak kullanılırken bağlantıyı keser, kullanılmıyorken son bilgisayara yeniden bağlanır."
+          }
+        }
+      }
+    },
+    "settings.connectsAtLaunch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect when Osplay opens"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osplay açıldığında bağlan"
+          }
+        }
+      }
+    },
+    "settings.connectsAtLaunch.description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows the last computer again as soon as it is found on the network."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son bilgisayarı ağda bulunur bulunmaz yeniden gösterir."
           }
         }
       }
