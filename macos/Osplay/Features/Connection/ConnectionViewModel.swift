@@ -142,6 +142,10 @@ final class ConnectionViewModel {
     private var hotkey: HotkeyRegistration?
     private var swapHotkey: HotkeyRegistration?
     private(set) var swapHotkeyUnavailable = false
+    /// Registered for as long as Osplay runs: disconnects, or views the last computer again.
+    private var connectHotkey: HotkeyRegistration?
+    /// Another app owns the connect shortcut.
+    private(set) var connectHotkeyUnavailable = false
     /// While viewing: the other computer sends its sound to this Mac.
     private(set) var receivesSound = false
     /// While viewing: this Mac plays the other computer's sound as silence; kept for the next session.
@@ -284,6 +288,58 @@ final class ConnectionViewModel {
         }
     }
 
+    /// Called once when Osplay has launched: the connect shortcut starts working, and with the
+    /// setting on this Mac views the last computer again.
+    func launched() {
+        registerConnectHotkey()
+        let settings = dependencies.settings
+        guard
+            ConnectShortcut.connectsAtLaunch(
+                enabled: settings.connectsAtLaunch, lastHost: settings.lastHost, mode: mode)
+        else { return }
+        Log.connection.info("Viewing starts again: Osplay connects to the last computer at launch")
+        viewLastHost(settings.lastHost)
+    }
+
+    /// The connect shortcut works for as long as Osplay runs; again after the user changed it.
+    func registerConnectHotkey() {
+        if let connectHotkey { dependencies.hotkeys.unregister(connectHotkey) }
+        connectHotkey = nil
+        do throws(HotkeyError) {
+            connectHotkey = try dependencies.hotkeys.register(dependencies.settings.connectHotkey) { [weak self] in
+                MenuWindow.close()
+                self?.toggleConnection()
+            }
+            connectHotkeyUnavailable = false
+        } catch {
+            connectHotkeyUnavailable = true
+        }
+    }
+
+    /// The connect shortcut: ends the viewer session, or views the last computer again.
+    func toggleConnection() {
+        let action = ConnectShortcut.action(
+            mode: mode, isViewing: viewer != nil, isSwapping: pendingSwap != nil,
+            lastHost: dependencies.settings.lastHost)
+        switch action {
+        case .ignore:
+            return
+        case .disconnect:
+            disconnect()
+        case .view(let host):
+            viewLastHost(host)
+        }
+    }
+
+    private func viewLastHost(_ host: LastHost?) {
+        if mode == .off { setMode(.viewing) }
+        guard mode == .viewing, viewer == nil, let host else { return }
+        status = .reconnecting(peer: host.name)
+        awaitHost(host.deviceID, timeout: nil)
+        // It could not start (no display offered, an older version): the error says why.
+        if viewer == nil, autoConnectDeviceID == nil { status = .idle }
+    }
+
     /// Whether this macOS can send its sound to a display (process taps, macOS 14.2+).
     var canSendSound: Bool { dependencies.audioCaptures.isAvailable }
 
@@ -398,12 +454,14 @@ final class ConnectionViewModel {
     /// Refused from now on; a session with it ends at once.
     func revoke(_ peer: TrustedPeer) {
         update { () throws(KeyStoreError) in try trust.revoke(peer.publicKey) }
+        dependencies.settings.forgetLastHost(DeviceIdentity.deviceID(publicKey: peer.publicKey))
         endSessions(with: peer.publicKey)
     }
 
     /// Forgotten: its next connection pairs again. A session with it ends at once.
     func remove(_ peer: TrustedPeer) {
         update { () throws(KeyStoreError) in try trust.remove(peer.publicKey) }
+        dependencies.settings.forgetLastHost(DeviceIdentity.deviceID(publicKey: peer.publicKey))
         endSessions(with: peer.publicKey)
     }
 
@@ -873,6 +931,9 @@ final class ConnectionViewModel {
     private func viewerConnected() {
         status = .connected(peer: peerName)
         updateSwapHotkey()
+        if let host = viewedHost {
+            dependencies.settings.lastHost = LastHost(deviceID: host.deviceID, name: host.name)
+        }
         if let key = viewerPeer.key {
             update { () throws(KeyStoreError) in try trust.seen(key) }
         }
