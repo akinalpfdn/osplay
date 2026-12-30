@@ -19,7 +19,8 @@ Follow [`docs/BUILDING.md`](docs/BUILDING.md) exactly. It covers macOS (terminal
 
 ## Workflow
 
-1. Branch from `main`: `feature/<short-name>`, `fix/<short-name>`, `docs/<short-name>`.
+1. Branch from `dev`: `feature/<short-name>`, `fix/<short-name>`, `docs/<short-name>`. `main` only
+   receives releases from `dev`.
 2. Keep each branch to one concern. Refactors and features go in separate pull requests.
 3. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
    `feat(core): add nack bookkeeping`, `fix(macos): stop capture on permission revoke`.
@@ -27,7 +28,8 @@ Follow [`docs/BUILDING.md`](docs/BUILDING.md) exactly. It covers macOS (terminal
 4. Run the checks before pushing:
    - macOS: `scripts/lint.sh` (formatting, clang-tidy, localization completeness).
    - Windows: `dotnet format windows/app/Osplay.slnx --verify-no-changes`.
-5. Open a pull request using the template. CI must be green before review.
+5. Open a pull request into `dev` using the template. CI runs on the release pull requests from `dev`
+   into `main`, so the checks above are what a pull request into `dev` is reviewed against.
 
 ## Code rules
 
