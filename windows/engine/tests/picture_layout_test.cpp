@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace {
@@ -75,6 +76,25 @@ TEST(PictureLayout, APositionForAShapeNotYetReceivedIsNotDrawn) {
 TEST(PictureLayout, AnEmptyStreamOrMonitorDrawsNoCursor) {
     EXPECT_EQ(place_cursor(arrow(), at(1, 1), 0, 0, 1920, 1080), std::nullopt);
     EXPECT_EQ(place_cursor(arrow(), at(1, 1), 1920, 1080, 0, 0), std::nullopt);
+}
+
+TEST(PictureLayout, ACursorPartlyOffTheMonitorIsStillDrawn) {
+    const auto rect = place_cursor(arrow(), at(0, 0), 1920, 1080, 1920, 1080);
+    ASSERT_TRUE(rect.has_value());
+    EXPECT_EQ(*rect, (PictureRect{.left = -4, .top = -2, .right = 28, .bottom = 30}));
+}
+
+TEST(PictureLayout, ACursorEntirelyOffTheMonitorIsNotDrawn) {
+    EXPECT_EQ(place_cursor(arrow(), at(-100, 50), 1920, 1080, 1920, 1080), std::nullopt);
+    EXPECT_EQ(place_cursor(arrow(), at(100, 1200), 1920, 1080, 1920, 1080), std::nullopt);
+}
+
+TEST(PictureLayout, ExtremePositionsFromTheHostAreNotDrawn) {
+    constexpr auto kMin = std::numeric_limits<std::int32_t>::min();
+    constexpr auto kMax = std::numeric_limits<std::int32_t>::max();
+    EXPECT_EQ(place_cursor(arrow(), at(kMin, kMin), 1920, 1080, 3840, 2160), std::nullopt);
+    EXPECT_EQ(place_cursor(arrow(), at(kMax, kMax), 1920, 1080, 3840, 2160), std::nullopt);
+    EXPECT_EQ(place_cursor(arrow(), at(kMin, kMax), 640, 480, 3840, 2160), std::nullopt);
 }
 
 } // namespace

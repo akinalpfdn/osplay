@@ -39,8 +39,8 @@ PictureRect fit_picture(std::uint32_t stream_width, std::uint32_t stream_height,
                         std::uint32_t monitor_width, std::uint32_t monitor_height);
 
 /// Where the cursor image is drawn: scaled like the picture, its hotspot on the position. Nothing
-/// while the cursor is hidden, before the shape the position names has arrived, or for an empty
-/// stream or monitor.
+/// while the cursor is hidden, before the shape the position names has arrived, while it lies
+/// entirely off the monitor, or for an empty stream or monitor.
 std::optional<PictureRect> place_cursor(const ViewerCursorShape& shape,
                                         const ViewerCursorPosition& position,
                                         std::uint32_t stream_width, std::uint32_t stream_height,

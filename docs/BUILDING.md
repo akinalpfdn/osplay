@@ -445,9 +445,9 @@ built as above). For a development build:
    show `Hardware: Independent Flip` or `Hardware Composed: Independent Flip` (a multiplane overlay)
    for each window; composed flip is expected only for a moment at start and around hide/show.
 
-   Streams run at most at 60 Hz, also on 120 Hz monitors (high refresh comes after the MVP). The
-   Windows viewer draws no pointer: a Mac host puts it in the video, and in `--loopback` the
-   Windows host sends it separately, so the loopback shows no pointer except while dragging.
+   Streams run at most at 60 Hz, also on 120 Hz monitors (high refresh comes after the MVP). A Mac
+   host puts the pointer in the video; a Windows host, also in `--loopback`, sends it separately and
+   the Windows viewer draws it over the picture.
 
    Measured so far (Phase 9 acceptance: two streams with independent flip):
 

@@ -1,6 +1,8 @@
 #include "viewer/picture_layout.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace osplay::engine {
 
@@ -43,17 +45,30 @@ std::optional<PictureRect> place_cursor(const ViewerCursorShape& shape,
         fit_picture(stream_width, stream_height, monitor_width, monitor_height);
     const double scale =
         static_cast<double>(picture.right - picture.left) / static_cast<double>(stream_width);
+    // In double: the position is whatever the host sent, and may lie far outside the stream.
     // Whole pixels: at 1:1 the cursor stays as sharp as the host drew it.
-    const auto left = static_cast<std::int32_t>(
-        std::lround(picture.left + ((position.x - shape.image.hotspot_x) * scale)));
-    const auto top = static_cast<std::int32_t>(
-        std::lround(picture.top + ((position.y - shape.image.hotspot_y) * scale)));
-    const auto width = static_cast<std::int32_t>(std::lround(shape.image.width * scale));
-    const auto height = static_cast<std::int32_t>(std::lround(shape.image.height * scale));
-    if (width <= 0 || height <= 0) {
-        return std::nullopt;
+    const double left = std::round(
+        picture.left +
+        ((static_cast<double>(position.x) - static_cast<double>(shape.image.hotspot_x)) * scale));
+    const double top = std::round(
+        picture.top +
+        ((static_cast<double>(position.y) - static_cast<double>(shape.image.hotspot_y)) * scale));
+    const double width = std::round(shape.image.width * scale);
+    const double height = std::round(shape.image.height * scale);
+    if (width <= 0.0 || height <= 0.0 || left + width <= 0.0 || top + height <= 0.0 ||
+        left >= monitor_width || top >= monitor_height) {
+        return std::nullopt; // too small to see, or entirely off the monitor
     }
-    return PictureRect{.left = left, .top = top, .right = left + width, .bottom = top + height};
+    // Now within a cursor's size of the monitor, so the values fit; the clamp only makes it plain.
+    const auto pixel = [](double value) {
+        return static_cast<std::int32_t>(
+            std::clamp(value, static_cast<double>(std::numeric_limits<std::int32_t>::min()),
+                       static_cast<double>(std::numeric_limits<std::int32_t>::max())));
+    };
+    return PictureRect{.left = pixel(left),
+                       .top = pixel(top),
+                       .right = pixel(left + width),
+                       .bottom = pixel(top + height)};
 }
 
 } // namespace osplay::engine

@@ -4,6 +4,7 @@
 #include "decode/mf_h264_decoder.hpp"
 #include "engine_tunables.hpp"
 #include "media/media_thread_scope.hpp"
+#include "viewer/cursor_redraw.hpp"
 
 #include <windows.h>
 
@@ -14,6 +15,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -35,6 +37,12 @@ struct QueuedUnit {
     bool keyframe = false;
     std::uint64_t capture_time_us = 0;
 };
+
+std::uint64_t steady_now_us() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
 
 std::wstring widen(const std::string& text) {
     if (text.empty()) {
@@ -247,14 +255,19 @@ private:
             QueuedUnit unit;
             bool skip = false;
             std::optional<std::wstring> overlay;
-            std::optional<ViewerCursorShape> cursor_shape;
-            std::optional<ViewerCursorPosition> cursor_position;
             bool frame_waiting = false;
             {
                 std::unique_lock lock(mutex_);
-                changed_.wait(lock, [this] {
+                const auto woken = [this] {
                     return stopping_ || !queue_.empty() || overlay_changed_ || cursor_changed_;
-                });
+                };
+                if (cursor_deadline_us_) {
+                    const std::chrono::steady_clock::time_point deadline{
+                        std::chrono::microseconds{*cursor_deadline_us_}};
+                    static_cast<void>(changed_.wait_until(lock, deadline, woken));
+                } else {
+                    changed_.wait(lock, woken);
+                }
                 if (stopping_) {
                     return;
                 }
@@ -262,19 +275,13 @@ private:
                     overlay = overlay_;
                     overlay_changed_ = false;
                 }
-                if (cursor_changed_) {
-                    cursor_shape = std::exchange(pending_cursor_shape_, std::nullopt);
-                    cursor_position = pending_cursor_position_;
-                    cursor_changed_ = false;
-                }
+                take_cursor_locked();
                 frame_waiting = !queue_.empty();
             }
             if (overlay) {
                 update_overlay(std::move(*overlay));
             }
-            if (cursor_position) {
-                update_cursor(std::move(cursor_shape), *cursor_position, frame_waiting);
-            }
+            redraw_cursor(frame_waiting);
             {
                 const std::scoped_lock lock(mutex_);
                 if (queue_.empty()) {
@@ -322,7 +329,7 @@ private:
             }
             frame_valid_ = true;
             if (present_frame()) {
-                ++presented_;
+                frame_presented();
             }
             return;
         }
@@ -332,15 +339,37 @@ private:
             return;
         }
         if (SUCCEEDED(swap_chain_->Present(0, 0))) {
-            ++presented_;
+            frame_presented();
         }
     }
 
-    /// At most one frame queued for the display: wait until the previous one is picked up.
-    void wait_for_swap_chain() const {
+    void frame_presented() {
+        ++presented_;
+        last_frame_us_ = steady_now_us();
+    }
+
+    /// At most one frame queued for the display: wait until the previous one is picked up. The
+    /// cursor may move during the wait, so its newest position is taken after it.
+    void wait_for_swap_chain() {
         if (waitable_ != nullptr) {
             WaitForSingleObjectEx(waitable_, kPresentWaitMilliseconds, TRUE);
         }
+        const std::scoped_lock lock(mutex_);
+        take_cursor_locked();
+    }
+
+    /// The cursor the core's thread left; called with `mutex_` held.
+    void take_cursor_locked() {
+        if (!cursor_changed_) {
+            return;
+        }
+        if (pending_cursor_shape_) {
+            cursor_shape_ = std::exchange(pending_cursor_shape_, std::nullopt);
+            cursor_bitmap_.Reset();
+            cursor_shape_drawn_ = false;
+        }
+        cursor_position_ = pending_cursor_position_;
+        cursor_changed_ = false;
     }
 
     /// A new overlay text: shown on the last picture at once, even while the screen is still.
@@ -361,29 +390,41 @@ private:
         return !overlay_text_.empty() || cursor_shape_.has_value();
     }
 
-    /// A new cursor shape or position: drawn on the last picture at once, even while the screen
-    /// is still. A frame already waiting draws it instead, so a moving cursor never doubles the
-    /// presents of a playing video; a position that leaves the cursor where it is costs nothing.
-    void update_cursor(std::optional<ViewerCursorShape> shape, ViewerCursorPosition position,
-                       bool frame_waiting) {
-        const bool new_shape = shape.has_value();
-        if (new_shape) {
-            cursor_shape_ = std::move(shape);
-            cursor_bitmap_.Reset();
+    /// Brings the shown cursor up to date: at once on a still screen, with the next frame while
+    /// video plays (see decide_cursor_redraw).
+    void redraw_cursor(bool frame_waiting) {
+        const auto placement = cursor_placement();
+        const auto decision = decide_cursor_redraw(
+            {.cursor_changed = placement != drawn_cursor_ || (placement && !cursor_shape_drawn_),
+             .cursor_visible = placement.has_value(),
+             .has_kept_frame = frame_valid_,
+             .frame_waiting = frame_waiting,
+             .now_us = steady_now_us(),
+             .last_frame_us = last_frame_us_,
+             .frame_interval_us = frame_interval_us(),
+             .keyframe_retry_us = kViewerCursorKeyframeRetryMilliseconds * 1000});
+        cursor_deadline_us_.reset();
+        switch (decision.action) {
+        case CursorRedrawAction::Nothing:
+            break;
+        case CursorRedrawAction::DrawNow:
+            wait_for_swap_chain();
+            static_cast<void>(present_frame()); // a failed redraw waits for the next frame
+            break;
+        case CursorRedrawAction::WaitForFrame:
+            cursor_deadline_us_ = decision.wait_until_us;
+            break;
+        case CursorRedrawAction::RequestKeyframe:
+            notify_keyframe_needed();
+            cursor_deadline_us_ = decision.wait_until_us;
+            break;
         }
-        cursor_position_ = position;
-        if (!frame_valid_) {
-            if (new_shape && presented_.load() > 0 && !frame_waiting) {
-                // Frames went straight to the screen until now, so none is kept to draw on.
-                notify_keyframe_needed();
-            }
-            return;
-        }
-        if (frame_waiting || (!new_shape && cursor_placement() == drawn_cursor_)) {
-            return;
-        }
-        wait_for_swap_chain();
-        static_cast<void>(present_frame()); // a failed redraw waits for the next frame
+    }
+
+    [[nodiscard]] std::uint64_t frame_interval_us() const {
+        return stream_.refresh_millihertz == 0
+                   ? kViewerFallbackFrameIntervalMicroseconds
+                   : std::uint64_t{1'000'000'000} / stream_.refresh_millihertz;
     }
 
     [[nodiscard]] std::optional<PictureRect> cursor_placement() const {
@@ -424,6 +465,7 @@ private:
     void draw_over_picture(ID3D11Texture2D* back_buffer) {
         const auto cursor = cursor_placement();
         drawn_cursor_ = cursor;
+        cursor_shape_drawn_ = true;
         if ((overlay_text_.empty() && !cursor) || !create_draw_target(back_buffer)) {
             return;
         }
@@ -698,7 +740,10 @@ private:
     std::optional<ViewerCursorShape> cursor_shape_; // nil until the host sends one
     ViewerCursorPosition cursor_position_;
     std::optional<PictureRect> drawn_cursor_; // where the last picture shows the cursor
+    bool cursor_shape_drawn_ = false;         // the last picture has the current shape
     ComPtr<ID2D1Bitmap1> cursor_bitmap_;
+    std::uint64_t last_frame_us_ = 0;                 // steady clock; 0 before the first frame
+    std::optional<std::uint64_t> cursor_deadline_us_; // when redraw_cursor decides again
 
     std::atomic<std::uint64_t> presented_{0};
     std::atomic<std::uint64_t> errors_{0};

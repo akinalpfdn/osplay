@@ -543,9 +543,18 @@ core ─► access unit ─► decode thread: MF H.264 decoder (D3D11, NV12) ─
   next keyframe and asks for one (at most every 100 ms).
 - **Stats overlay.** The shell formats one localized line from the session statistics and passes it
   with `osplay_engine_viewer_set_overlay`; the stream thread draws it with Direct2D and DirectWrite
-  in the top-left corner, sized by the monitor's scaling. While the overlay shows, the picture is
-  converted into a kept texture first, so a new line is drawn at once even when no frame arrives;
-  without it frames go straight into the swap chain as before.
+  in the top-left corner, sized by the monitor's scaling. While the overlay shows or a host cursor
+  is known, the picture is converted into a kept texture first, so a new line or cursor is drawn at
+  once even when no frame arrives; otherwise frames go straight into the swap chain as before.
+- **Host cursor** (issue #56). A Windows host sends its cursor apart from the picture (DXGI never
+  includes it); a Mac host puts it in the video and sends none. `ViewerOrchestrator` keeps the
+  newest shape and position per stream for a stream that starts later, since the core passes each
+  shape only once. The stream thread draws the shape with Direct2D on the kept picture, scaled like
+  the picture (`picture_layout.cpp`). When to draw is decided by `cursor_redraw.cpp`: on a still
+  screen at once; while video plays the next frame draws it, because the host sends a position
+  before encoding its frame and a separate present would take that frame's refresh. Without a kept
+  picture (the first shape after frames went straight to the screen) it asks for a keyframe, again
+  every 300 ms until one is kept.
 - **Debug tool.** `OsplayViewerTest.exe` lists the monitors, views a remote host by address or runs
   a loopback with the Windows host pipeline (BUILDING.md).
 - **Sound (AUD-04).** The viewer announces sound when the shell's "Play the other computer's sound"

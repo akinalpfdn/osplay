@@ -201,8 +201,9 @@ void ViewerOrchestrator::start(const osplay_stream_config& stream) {
         if (const auto overlay = overlays_.find(stream.stream_id); overlay != overlays_.end()) {
             started_stream->set_overlay(overlay->second);
         }
-        // The cursor may have arrived before the stream was ready; it is sent again only after
-        // the next keyframe or movement.
+        // The cursor may have arrived before the stream was ready. The core passes each shape
+        // only once, so without this copy the cursor would stay unknown until it changes shape;
+        // a position comes again only when the cursor moves.
         if (const auto shape = cursor_shapes_.find(stream.stream_id);
             shape != cursor_shapes_.end()) {
             started_stream->set_cursor_shape(shape->second);
