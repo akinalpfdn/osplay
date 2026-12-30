@@ -812,6 +812,12 @@ choices the plan leaves open are logged here.
 **Trade-offs:** The user has to find and choose the setting; the driver matching the name against the adapter description is not yet verified on a two-GPU PC.
 **Revisit if:** Diagnostics show the driver ignores the name, or reports show the same failure often enough to pick a GPU with an encoder automatically.
 
+## 2026-12-30 — Viewer keeps its other connections until the host answers
+**Chosen:** User decision: fix the race before 0.4.0. The viewer still dials every address at once (issue #68), but keeps every connection that comes up until the host's first bytes arrive. If the connection it used closes before then, it moves to another one (or waits for one still being dialled, up to the connect timeout) and sends its Hello there again. The fix is in the viewer only.
+**Alternatives:** Changing the host to accept connections until a viewer speaks; dialling one address at a time as before #68.
+**Why:** A host accepts one connection per session and then closes its listener. Measured on macOS: two connections to the same listener both come up at the client, the listener takes one, and closing it resets the other. A viewer whose two addresses answer at nearly the same time could use the one the host did not take, and the connection failed. Released hosts (0.3.0) cannot change, so only the viewer can fix the race for them. Dialling in turn would bring back #68's timeouts.
+**Trade-offs:** While the host has not answered, IPv6 addresses are still dialled after their delay, so a slow host can get one extra connection, which its listener resets. Windows' reset of a queued connection is inferred, not measured.
+**Revisit if:** A host ever has to accept more than one connection per session.
 ## 2026-12-30 — Windows viewer: the host's cursor drawn onto the kept picture (issue #56)
 **Chosen:** User decision: the Windows viewer draws the cursor packets a Windows host sends with Direct2D over the picture, the way the stats overlay is drawn. While a cursor is known the picture is kept, so a moving cursor is drawn again without a new frame on a still screen; while video plays the next frame draws it (the host sends a position before encoding its frame, so a separate present would take that frame's refresh), decided by the portable `cursor_redraw`.
 **Alternatives:** A small transparent window above each viewer window, moved to the cursor position; compositing the cursor into the video on the Windows host, as screen-sharing apps do.
