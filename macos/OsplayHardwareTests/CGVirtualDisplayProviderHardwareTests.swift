@@ -1,3 +1,4 @@
+import CoreBridge
 import CoreGraphics
 import Foundation
 import Testing
@@ -220,5 +221,80 @@ struct CGVirtualDisplayProviderHardwareTests {
 
         #expect(handle.displayID == id)
         #expect(try await Self.waitUntil { Self.onlineDisplays().contains(id) })
+    }
+
+    /// A display made like Sidecar makes its own: the provider takes any unit number; only the
+    /// lender checks it.
+    private func otherAppConfiguration(index: Int) throws -> VirtualDisplayConfiguration {
+        try VirtualDisplayConfiguration(
+            name: "Osplay Hardware Test Other \(index + 1)",
+            identity: .derived(peerID: Data("osplay-hardware-test-other-app".utf8), monitorIndex: index),
+            pixelSize: DisplaySize(width: 1920, height: 1080), refreshRate: 60,
+            physicalSizeMillimeters: CGSize(width: 527, height: 296), isHiDPI: false)
+    }
+
+    private static let monitor = MonitorDescription(
+        id: 0, widthPixels: 2560, heightPixels: 1440, refreshMillihertz: 60_000, physicalWidthMillimeters: 597,
+        physicalHeightMillimeters: 336, scalePercent: 100, name: "Osplay Hardware Test")
+
+    private static func sharesUnit(_ displayID: CGDirectDisplayID) -> Bool {
+        let unit = CGDisplayUnitNumber(displayID)
+        return Self.onlineDisplays().contains { $0 != displayID && CGDisplayUnitNumber($0) == unit }
+    }
+
+    @Test("A display that would get another display's unit number gets one of its own (issue #71)")
+    func newDisplayAvoidsATakenUnit() async throws {
+        let otherApp = CGVirtualDisplayProvider()
+        let lender = VirtualDisplayLender(provider: CGVirtualDisplayProvider())
+        defer {
+            lender.returnAll()
+            otherApp.destroyAll()
+        }
+        let first = try otherApp.createDisplay(otherAppConfiguration(index: 0))
+        let second = try otherApp.createDisplay(otherAppConfiguration(index: 1))
+        let firstID = first.displayID
+        #expect(try await Self.waitUntil { Self.onlineDisplays().isSuperset(of: [firstID, second.displayID]) })
+        first.destroy()
+        #expect(try await Self.waitUntil { !Self.onlineDisplays().contains(firstID) })
+
+        // Without spacers macOS gives it the number of the other app's second display.
+        let lent = try await lender.lend([Self.monitor], peerID: Self.peerID, hiDPI: .automatic, arrangement: [])
+        let displayID = try #require(lent.first?.displayID)
+
+        print("units: other \(CGDisplayUnitNumber(second.displayID)), Osplay \(CGDisplayUnitNumber(displayID))")
+        #expect(!Self.sharesUnit(displayID))
+    }
+
+    @Test("A lent display whose unit number a later display takes is made again with one of its own (issue #71)")
+    func lentDisplayMovesAwayFromALaterDisplay() async throws {
+        let otherApp = CGVirtualDisplayProvider()
+        let provider = CGVirtualDisplayProvider()
+        let lender = VirtualDisplayLender(provider: provider)
+        defer {
+            lender.returnAll()
+            otherApp.destroyAll()
+        }
+        let sidecar = try otherApp.createDisplay(otherAppConfiguration(index: 0))
+        let sidecarID = sidecar.displayID
+        let lent = try await lender.lend([Self.monitor], peerID: Self.peerID, hiDPI: .automatic, arrangement: [])
+        let old = try #require(lent.first?.displayID)
+
+        // Sidecar reconnects: its new display gets the number of the one lent meanwhile.
+        sidecar.destroy()
+        #expect(try await Self.waitUntil { !Self.onlineDisplays().contains(sidecarID) })
+        let reconnected = try otherApp.createDisplay(otherAppConfiguration(index: 0))
+        #expect(try await Self.waitUntil { Self.onlineDisplays().contains(reconnected.displayID) })
+        print("units: Sidecar \(CGDisplayUnitNumber(reconnected.displayID)), lent \(CGDisplayUnitNumber(old))")
+        try #require(Self.sharesUnit(old), "the collision this test is about did not happen")
+
+        let replacements = try await lender.replaceCollidingDisplays()
+
+        let new = try #require(replacements.first?.new)
+        #expect(replacements.map(\.old) == [old])
+        #expect(
+            try await Self.waitUntil { Self.onlineDisplays().contains(new) && !Self.onlineDisplays().contains(old) })
+        print("units after: Sidecar \(CGDisplayUnitNumber(reconnected.displayID)), lent \(CGDisplayUnitNumber(new))")
+        #expect(!Self.sharesUnit(new))
+        #expect(!Self.sharesUnit(reconnected.displayID))
     }
 }

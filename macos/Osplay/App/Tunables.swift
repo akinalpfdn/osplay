@@ -22,6 +22,15 @@ extension Tunables {
         /// How long to wait for a new display's modes to become visible to the app.
         static let readinessTimeout: Duration = .seconds(3)
         static let readinessPollInterval: Duration = .milliseconds(50)
+        /// A display that got another display's unit number is made again with up to this many
+        /// spacer displays online (issue #71); each one pushes its number up by one.
+        static let maximumSpacerCount = 8
+        static let spacerPixelSize = DisplaySize(width: 640, height: 480)
+        static let spacerSizeMillimeters = CGSize(width: 160, height: 120)
+        static let spacerRefreshRate = 60.0
+        /// After a display is added (Sidecar connecting), the wait before unit numbers are compared,
+        /// so the window server has finished the change.
+        static let unitCheckDelay: Duration = .seconds(1)
     }
 
     enum Encoding {

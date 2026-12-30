@@ -120,6 +120,16 @@ final class FakeDisplayLender: DisplayLending {
         returnCount += 1
         isLending = false
     }
+
+    /// What the next `replaceCollidingDisplays` reports.
+    var pendingReplacements: [DisplayReplacement] = []
+    private(set) var replacementChecks = 0
+
+    func replaceCollidingDisplays() async throws(VirtualDisplayError) -> [DisplayReplacement] {
+        replacementChecks += 1
+        defer { pendingReplacements = [] }
+        return pendingReplacements
+    }
 }
 
 final class FakeCapture: ScreenCapturing, @unchecked Sendable {
