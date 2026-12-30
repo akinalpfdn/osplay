@@ -207,6 +207,7 @@ inside the same app and shows what that viewer hears.
 | Q4 | Latency | TROUBLESHOOTING.md "Measuring latency" | Median under 40 ms wired, under 60 ms on 5 GHz Wi-Fi |
 | Q5 | One-hour session | UC1 with a video playing on one Mac display for 60 min | Memory of Osplay (Activity Monitor, Task Manager) does not grow after the first minutes; the overlay's frame rate stays the same as at the start |
 | Q6 | Virtual display GPU (Windows host) | Settings › Advanced: the picker lists Automatic and every GPU; on a PC with two GPUs choose the one with an H.264 encoder, then connect; change Quality while sharing and connect again | The displays render on the chosen GPU (Windows display settings › Advanced display) and Copy diagnostics names it; the first connection after a Quality or GPU change already uses the new value |
+| Q7 | Sidecar beside Osplay (Mac host, issue #71) | With an iPad on Sidecar, start a session (or the Debug loopback); reconnect Sidecar; then end and start the session again while Sidecar stays | The viewer always shows its own display and the iPad its own desktop; the log names every Osplay display's unit number and the spacers used |
 
 ## Results
 
@@ -219,3 +220,4 @@ inside the same app and shows what that viewer hears.
 | 2026-10-27 | `8d766c6` | Wi-Fi | A1 (Mac → Galaxy S23 Ultra) | Pass | |
 | 2026-10-27 | `ed98792` | USB, Wi-Fi off | U1 (Mac → iPad A16 over the cable) | Pass | Pulling the cable ends the session at once |
 | 2026-12-12 | `278a0f6` | Wi-Fi | Q3, Q6 on a one-GPU PC (RTX 3080): picker, Quality change takes effect on the first connection, diagnostics name the capture GPU and the accepted encoder | Pass | Q6 on a two-GPU PC (issue #64) still to run; engine ctest 342/342 |
+| 2026-12-30 | `e147fd4` | Wi-Fi | Q7 on a MacBook Air M3 with an iPad on wireless Sidecar, Debug loopback | Pass | Both new sessions got Sidecar's unit 4 and were made again with one spacer (unit 5); the reconnected Sidecar took 4, so the in-session replacement ran only in the hardware tests |
