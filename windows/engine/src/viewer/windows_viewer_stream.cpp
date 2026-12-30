@@ -5,6 +5,7 @@
 #include "engine_tunables.hpp"
 #include "media/media_thread_scope.hpp"
 #include "viewer/cursor_redraw.hpp"
+#include "viewer/cursor_tracker.hpp"
 
 #include <windows.h>
 
@@ -363,12 +364,17 @@ private:
         if (!cursor_changed_) {
             return;
         }
-        if (pending_cursor_shape_) {
-            cursor_shape_ = std::exchange(pending_cursor_shape_, std::nullopt);
+        bool shape_changed = false;
+        if (auto shape = std::exchange(pending_cursor_shape_, std::nullopt)) {
+            shape_changed = cursor_.set_shape(std::move(*shape));
+        }
+        if (pending_cursor_position_) {
+            shape_changed = cursor_.move(*pending_cursor_position_) || shape_changed;
+        }
+        if (shape_changed) {
             cursor_bitmap_.Reset();
             cursor_shape_drawn_ = false;
         }
-        cursor_position_ = pending_cursor_position_;
         cursor_changed_ = false;
     }
 
@@ -387,7 +393,7 @@ private:
 
     /// Something is drawn over the picture: the overlay, or a cursor the host sends apart.
     [[nodiscard]] bool keeps_frame() const {
-        return !overlay_text_.empty() || cursor_shape_.has_value();
+        return !overlay_text_.empty() || cursor_.shape().has_value();
     }
 
     /// Brings the shown cursor up to date: at once on a still screen, with the next frame while
@@ -428,10 +434,11 @@ private:
     }
 
     [[nodiscard]] std::optional<PictureRect> cursor_placement() const {
-        if (!cursor_shape_) {
+        const auto& shape = cursor_.shape();
+        if (!shape) {
             return std::nullopt;
         }
-        return place_cursor(*cursor_shape_, cursor_position_, stream_.width, stream_.height,
+        return place_cursor(*shape, cursor_.position(), stream_.width, stream_.height,
                             monitor_.description.width_px, monitor_.description.height_px);
     }
 
@@ -490,10 +497,11 @@ private:
         if (cursor_bitmap_ != nullptr) {
             return true;
         }
-        if (!cursor_shape_) {
+        const auto& shape = cursor_.shape();
+        if (!shape) {
             return false;
         }
-        const CursorImage& image = cursor_shape_->image;
+        const CursorImage& image = shape->image;
         const D2D1_BITMAP_PROPERTIES1 properties{
             .pixelFormat = {.format = DXGI_FORMAT_B8G8R8A8_UNORM,
                             .alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED},
@@ -737,8 +745,7 @@ private:
     ComPtr<IDWriteTextFormat> text_format_;
     ComPtr<ID2D1SolidColorBrush> background_brush_;
     ComPtr<ID2D1SolidColorBrush> text_brush_;
-    std::optional<ViewerCursorShape> cursor_shape_; // nil until the host sends one
-    ViewerCursorPosition cursor_position_;
+    CursorTracker cursor_;                    // the shape to draw and where
     std::optional<PictureRect> drawn_cursor_; // where the last picture shows the cursor
     bool cursor_shape_drawn_ = false;         // the last picture has the current shape
     ComPtr<ID2D1Bitmap1> cursor_bitmap_;
@@ -756,7 +763,7 @@ private:
     std::wstring overlay_;                                  // set by the shell's thread
     bool overlay_changed_ = false;                          // tells the decode thread to redraw
     std::optional<ViewerCursorShape> pending_cursor_shape_; // set by the core's thread
-    ViewerCursorPosition pending_cursor_position_;
+    std::optional<ViewerCursorPosition> pending_cursor_position_; // nil until the host sends one
     bool cursor_changed_ = false; // tells the decode thread to redraw the cursor
     std::thread thread_;
 };

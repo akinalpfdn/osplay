@@ -553,11 +553,12 @@ core ─► access unit ─► decode thread: MF H.264 decoder (D3D11, NV12) ─
   includes it); a Mac host puts it in the video and sends none. `ViewerOrchestrator` keeps the
   newest shape and position per stream for a stream that starts later, since the core passes each
   shape only once. The stream thread draws the shape with Direct2D on the kept picture, scaled like
-  the picture (`picture_layout.cpp`). When to draw is decided by `cursor_redraw.cpp`: on a still
-  screen at once; while video plays the next frame draws it, because the host sends a position
-  before encoding its frame and a separate present would take that frame's refresh. Without a kept
-  picture (the first shape after frames went straight to the screen) it asks for a keyframe, again
-  every 300 ms until one is kept.
+  the picture (`picture_layout.cpp`). A new shape replaces the drawn one once a position names it
+  (`cursor_tracker.cpp`; the Android viewer does the same). When to draw is decided by
+  `cursor_redraw.cpp`: on a still screen at once; while video plays the next frame draws it,
+  because the host sends a position before encoding its frame and a separate present would take
+  that frame's refresh. Without a kept picture (the first shape after frames went straight to the
+  screen) it asks for a keyframe, again every 300 ms until one is kept.
 - **Debug tool.** `OsplayViewerTest.exe` lists the monitors, views a remote host by address or runs
   a loopback with the Windows host pipeline (BUILDING.md).
 - **Sound (AUD-04).** The viewer announces sound when the shell's "Play the other computer's sound"
