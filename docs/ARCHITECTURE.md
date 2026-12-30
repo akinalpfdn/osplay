@@ -494,7 +494,10 @@ VDD monitor ─► Desktop Duplication ─► BGRA copy ─► video processor (
   colour, masked colour) become premultiplied BGRA (`media/pointer_shape.cpp`; screen-inverting
   pixels become black with a white outline, larger than 256 px are cropped around the hotspot),
   scaled down with the stream when it is smaller than the monitor, and positions are sent as the
-  hotspot in stream pixels.
+  hotspot in stream pixels. The core keeps the newest shape and position per stream, also when
+  the capture reports them before the streams are configured, and sends both again with every
+  keyframe; the position also 50, 200 and 700 ms after it was sent, so a lost last position (the
+  cursor hidden or come to rest) still arrives (PROTOCOL.md, CursorPosition).
 - **Clocks.** Capture times come from `LastPresentTime` (QPC) and are converted to the core's clock
   by their age.
 - **Sound (AUD-03).** For a viewer that plays sound, the panel row offers a speaker button
