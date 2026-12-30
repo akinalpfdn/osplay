@@ -195,18 +195,21 @@ struct CGVirtualDisplayProviderHardwareTests {
         }
     }
 
-    @Test("Duplicate identities and a third display are refused")
+    @Test("Duplicate identities and a display past the total limit are refused")
     func enforcesLimits() throws {
         let provider = CGVirtualDisplayProvider()
         defer { provider.destroyAll() }
+        let limit = Tunables.VirtualDisplay.maximumTotalCount
         _ = try provider.createDisplay(configuration(index: 0))
 
         #expect(throws: VirtualDisplayError.duplicateIdentity) {
             try provider.createDisplay(configuration(index: 0))
         }
-        _ = try provider.createDisplay(configuration(index: 1))
+        for index in 1..<limit {
+            _ = try provider.createDisplay(configuration(index: index))
+        }
         #expect(throws: VirtualDisplayError.tooManyDisplays) {
-            try provider.createDisplay(configuration(index: 2))
+            try provider.createDisplay(configuration(index: limit))
         }
     }
 
