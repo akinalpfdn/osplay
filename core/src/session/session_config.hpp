@@ -40,6 +40,11 @@ struct SessionTunables {
     /// and NACKs the rest; without a later frame the loss would go unnoticed.
     std::array<Microseconds, 3> tail_repeat_delays{Microseconds{50'000}, Microseconds{200'000},
                                                    Microseconds{700'000}};
+    /// Host: the newest cursor position is sent again at these delays after it was sent, so a
+    /// lost last position (the cursor hidden, or come to rest) still arrives. Viewers pass a
+    /// repeat to the app only once.
+    std::array<Microseconds, 3> cursor_position_repeat_delays{
+        Microseconds{50'000}, Microseconds{200'000}, Microseconds{700'000}};
     std::size_t retransmit_frames = 16;
     std::size_t retransmit_bytes = std::size_t{8} * 1024 * 1024;
     std::size_t max_frames_in_flight = 8;

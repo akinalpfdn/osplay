@@ -199,7 +199,8 @@ core cursor shape/position ─► main actor ─► cursor layer above the video
   layer's renderer with `DisplayImmediately`; nothing waits for the main actor. Full screen is a
   borderless window above the menu bar and Dock of the target display; the local pointer hides
   after 2 s without movement. Separate-cursor streams draw the host's cursor in a layer mapped
-  onto the aspect-fitted video.
+  onto the aspect-fitted video; a new shape replaces the drawn one once a position names it
+  (`Shared/FramePresenting/CursorTracker.swift`, also used on the iPad).
 - **Visibility.** ⌃⌥⌘V (Carbon `RegisterEventHotKey`, no Accessibility permission) hides or shows
   the viewer from anywhere; hidden streams are paused so the host stops sending. The hotkey runs
   on the main run loop, which no frame work touches, so it works even when frames stop.
@@ -494,7 +495,10 @@ VDD monitor ─► Desktop Duplication ─► BGRA copy ─► video processor (
   colour, masked colour) become premultiplied BGRA (`media/pointer_shape.cpp`; screen-inverting
   pixels become black with a white outline, larger than 256 px are cropped around the hotspot),
   scaled down with the stream when it is smaller than the monitor, and positions are sent as the
-  hotspot in stream pixels.
+  hotspot in stream pixels. The core keeps the newest shape and position per stream, also when
+  the capture reports them before the streams are configured, and sends both again with every
+  keyframe; the position also 50, 200 and 700 ms after it was sent, so a lost last position (the
+  cursor hidden or come to rest) still arrives (PROTOCOL.md, CursorPosition).
 - **Clocks.** Capture times come from `LastPresentTime` (QPC) and are converted to the core's clock
   by their age.
 - **Sound (AUD-03).** For a viewer that plays sound, the panel row offers a speaker button
@@ -543,9 +547,19 @@ core ─► access unit ─► decode thread: MF H.264 decoder (D3D11, NV12) ─
   next keyframe and asks for one (at most every 100 ms).
 - **Stats overlay.** The shell formats one localized line from the session statistics and passes it
   with `osplay_engine_viewer_set_overlay`; the stream thread draws it with Direct2D and DirectWrite
-  in the top-left corner, sized by the monitor's scaling. While the overlay shows, the picture is
-  converted into a kept texture first, so a new line is drawn at once even when no frame arrives;
-  without it frames go straight into the swap chain as before.
+  in the top-left corner, sized by the monitor's scaling. While the overlay shows or a host cursor
+  is known, the picture is converted into a kept texture first, so a new line or cursor is drawn at
+  once even when no frame arrives; otherwise frames go straight into the swap chain as before.
+- **Host cursor** (issue #56). A Windows host sends its cursor apart from the picture (DXGI never
+  includes it); a Mac host puts it in the video and sends none. `ViewerOrchestrator` keeps the
+  newest shape and position per stream for a stream that starts later, since the core passes each
+  shape only once. The stream thread draws the shape with Direct2D on the kept picture, scaled like
+  the picture (`picture_layout.cpp`). A new shape replaces the drawn one once a position names it
+  (`cursor_tracker.cpp`; the Mac, iPad and Android viewers do the same). When to draw is decided by
+  `cursor_redraw.cpp`: on a still screen at once; while video plays the next frame draws it,
+  because the host sends a position before encoding its frame and a separate present would take
+  that frame's refresh. Without a kept picture (the first shape after frames went straight to the
+  screen) it asks for a keyframe, again every 300 ms until one is kept.
 - **Debug tool.** `OsplayViewerTest.exe` lists the monitors, views a remote host by address or runs
   a loopback with the Windows host pipeline (BUILDING.md).
 - **Sound (AUD-04).** The viewer announces sound when the shell's "Play the other computer's sound"

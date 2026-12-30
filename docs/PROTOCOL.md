@@ -362,7 +362,10 @@ keyframe access unit contains SPS and PPS in-band.
 | y | i32 | |
 | capture_time_us | u64 | |
 
-Sent at most at the stream's refresh rate; the newest position wins.
+Sent at most at the stream's refresh rate; the newest position wins. The host sends its newest
+position again with every keyframe and 50, 200 and 700 ms after sending it, so a lost last position
+(the cursor hidden, or come to rest) still arrives; a viewer passes a repeat of the position it
+already has to the app only once. Older viewers see the repeat as one more identical position.
 
 ### 0x04 CursorShapeFragment
 

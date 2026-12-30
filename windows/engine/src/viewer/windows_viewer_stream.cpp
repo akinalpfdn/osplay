@@ -4,6 +4,8 @@
 #include "decode/mf_h264_decoder.hpp"
 #include "engine_tunables.hpp"
 #include "media/media_thread_scope.hpp"
+#include "viewer/cursor_redraw.hpp"
+#include "viewer/cursor_tracker.hpp"
 
 #include <windows.h>
 
@@ -14,6 +16,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -36,30 +39,10 @@ struct QueuedUnit {
     std::uint64_t capture_time_us = 0;
 };
 
-/// The largest rectangle with the stream's aspect ratio centred in the monitor.
-RECT aspect_fit(UINT source_width, UINT source_height, UINT target_width, UINT target_height) {
-    if (source_width == 0 || source_height == 0) {
-        return RECT{.left = 0,
-                    .top = 0,
-                    .right = static_cast<LONG>(target_width),
-                    .bottom = static_cast<LONG>(target_height)};
-    }
-    const auto scaled_width = static_cast<UINT>(static_cast<unsigned long long>(target_height) *
-                                                source_width / source_height);
-    if (scaled_width <= target_width) {
-        const auto left = static_cast<LONG>((target_width - scaled_width) / 2);
-        return RECT{.left = left,
-                    .top = 0,
-                    .right = left + static_cast<LONG>(scaled_width),
-                    .bottom = static_cast<LONG>(target_height)};
-    }
-    const auto scaled_height = static_cast<UINT>(static_cast<unsigned long long>(target_width) *
-                                                 source_height / source_width);
-    const auto top = static_cast<LONG>((target_height - scaled_height) / 2);
-    return RECT{.left = 0,
-                .top = top,
-                .right = static_cast<LONG>(target_width),
-                .bottom = top + static_cast<LONG>(scaled_height)};
+std::uint64_t steady_now_us() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
 }
 
 std::wstring widen(const std::string& text) {
@@ -149,6 +132,24 @@ public:
         changed_.notify_all();
     }
 
+    void set_cursor_shape(const ViewerCursorShape& shape) override {
+        {
+            const std::scoped_lock lock(mutex_);
+            pending_cursor_shape_ = shape;
+            cursor_changed_ = true;
+        }
+        changed_.notify_all();
+    }
+
+    void move_cursor(const ViewerCursorPosition& position) override {
+        {
+            const std::scoped_lock lock(mutex_);
+            pending_cursor_position_ = position;
+            cursor_changed_ = true;
+        }
+        changed_.notify_all();
+    }
+
     [[nodiscard]] ViewerStreamStats stats() const override {
         return {.frames_presented = presented_.load(), .decode_errors = errors_.load()};
     }
@@ -173,7 +174,9 @@ private:
     /// Media Foundation and COM objects go before this thread leaves its apartment.
     void release() {
         decoder_.reset();
-        release_overlay();
+        release_drawing();
+        frame_.Reset();
+        frame_valid_ = false;
         processor_.Reset();
         enumerator_.Reset();
         swap_chain_.Reset();
@@ -253,10 +256,19 @@ private:
             QueuedUnit unit;
             bool skip = false;
             std::optional<std::wstring> overlay;
+            bool frame_waiting = false;
             {
                 std::unique_lock lock(mutex_);
-                changed_.wait(lock,
-                              [this] { return stopping_ || !queue_.empty() || overlay_changed_; });
+                const auto woken = [this] {
+                    return stopping_ || !queue_.empty() || overlay_changed_ || cursor_changed_;
+                };
+                if (cursor_deadline_us_) {
+                    const std::chrono::steady_clock::time_point deadline{
+                        std::chrono::microseconds{*cursor_deadline_us_}};
+                    static_cast<void>(changed_.wait_until(lock, deadline, woken));
+                } else {
+                    changed_.wait(lock, woken);
+                }
                 if (stopping_) {
                     return;
                 }
@@ -264,10 +276,13 @@ private:
                     overlay = overlay_;
                     overlay_changed_ = false;
                 }
+                take_cursor_locked();
+                frame_waiting = !queue_.empty();
             }
             if (overlay) {
                 update_overlay(std::move(*overlay));
             }
+            redraw_cursor(frame_waiting);
             {
                 const std::scoped_lock lock(mutex_);
                 if (queue_.empty()) {
@@ -307,14 +322,15 @@ private:
     /// Converts the decoded slice into the back buffer and presents it at once.
     void present(ID3D11Texture2D* texture, UINT slice) {
         wait_for_swap_chain();
-        if (!overlay_text_.empty()) {
-            // The overlay needs the picture kept apart, so a new text can be drawn without a frame.
+        if (keeps_frame()) {
+            // The overlay and the cursor need the picture kept apart, so they can be drawn again
+            // without a new frame.
             if (!create_frame() || !blit(texture, slice, frame_.Get())) {
                 return;
             }
             frame_valid_ = true;
             if (present_frame()) {
-                ++presented_;
+                frame_presented();
             }
             return;
         }
@@ -324,15 +340,42 @@ private:
             return;
         }
         if (SUCCEEDED(swap_chain_->Present(0, 0))) {
-            ++presented_;
+            frame_presented();
         }
     }
 
-    /// At most one frame queued for the display: wait until the previous one is picked up.
-    void wait_for_swap_chain() const {
+    void frame_presented() {
+        ++presented_;
+        last_frame_us_ = steady_now_us();
+    }
+
+    /// At most one frame queued for the display: wait until the previous one is picked up. The
+    /// cursor may move during the wait, so its newest position is taken after it.
+    void wait_for_swap_chain() {
         if (waitable_ != nullptr) {
             WaitForSingleObjectEx(waitable_, kPresentWaitMilliseconds, TRUE);
         }
+        const std::scoped_lock lock(mutex_);
+        take_cursor_locked();
+    }
+
+    /// The cursor the core's thread left; called with `mutex_` held.
+    void take_cursor_locked() {
+        if (!cursor_changed_) {
+            return;
+        }
+        bool shape_changed = false;
+        if (auto shape = std::exchange(pending_cursor_shape_, std::nullopt)) {
+            shape_changed = cursor_.set_shape(std::move(*shape));
+        }
+        if (pending_cursor_position_) {
+            shape_changed = cursor_.move(*pending_cursor_position_) || shape_changed;
+        }
+        if (shape_changed) {
+            cursor_bitmap_.Reset();
+            cursor_shape_drawn_ = false;
+        }
+        cursor_changed_ = false;
     }
 
     /// A new overlay text: shown on the last picture at once, even while the screen is still.
@@ -342,10 +385,61 @@ private:
             wait_for_swap_chain();
             static_cast<void>(present_frame()); // a failed redraw waits for the next frame
         }
-        if (overlay_text_.empty()) {
+        if (!keeps_frame()) {
             frame_.Reset(); // back to decoding straight into the swap chain
             frame_valid_ = false;
         }
+    }
+
+    /// Something is drawn over the picture: the overlay, or a cursor the host sends apart.
+    [[nodiscard]] bool keeps_frame() const {
+        return !overlay_text_.empty() || cursor_.shape().has_value();
+    }
+
+    /// Brings the shown cursor up to date: at once on a still screen, with the next frame while
+    /// video plays (see decide_cursor_redraw).
+    void redraw_cursor(bool frame_waiting) {
+        const auto placement = cursor_placement();
+        const auto decision = decide_cursor_redraw(
+            {.cursor_changed = placement != drawn_cursor_ || (placement && !cursor_shape_drawn_),
+             .cursor_visible = placement.has_value(),
+             .has_kept_frame = frame_valid_,
+             .frame_waiting = frame_waiting,
+             .now_us = steady_now_us(),
+             .last_frame_us = last_frame_us_,
+             .frame_interval_us = frame_interval_us(),
+             .keyframe_retry_us = kViewerCursorKeyframeRetryMilliseconds * 1000});
+        cursor_deadline_us_.reset();
+        switch (decision.action) {
+        case CursorRedrawAction::Nothing:
+            break;
+        case CursorRedrawAction::DrawNow:
+            wait_for_swap_chain();
+            static_cast<void>(present_frame()); // a failed redraw waits for the next frame
+            break;
+        case CursorRedrawAction::WaitForFrame:
+            cursor_deadline_us_ = decision.wait_until_us;
+            break;
+        case CursorRedrawAction::RequestKeyframe:
+            notify_keyframe_needed();
+            cursor_deadline_us_ = decision.wait_until_us;
+            break;
+        }
+    }
+
+    [[nodiscard]] std::uint64_t frame_interval_us() const {
+        return stream_.refresh_millihertz == 0
+                   ? kViewerFallbackFrameIntervalMicroseconds
+                   : std::uint64_t{1'000'000'000} / stream_.refresh_millihertz;
+    }
+
+    [[nodiscard]] std::optional<PictureRect> cursor_placement() const {
+        const auto& shape = cursor_.shape();
+        if (!shape) {
+            return std::nullopt;
+        }
+        return place_cursor(*shape, cursor_.position(), stream_.width, stream_.height,
+                            monitor_.description.width_px, monitor_.description.height_px);
     }
 
     bool create_frame() {
@@ -364,19 +458,65 @@ private:
         return SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &frame_));
     }
 
-    /// The kept picture with the overlay over it.
+    /// The kept picture with the overlay and the cursor over it.
     bool present_frame() {
         ComPtr<ID3D11Texture2D> back_buffer;
         if (FAILED(swap_chain_->GetBuffer(0, IID_PPV_ARGS(&back_buffer)))) {
             return false;
         }
         context_->CopyResource(back_buffer.Get(), frame_.Get());
-        draw_overlay(back_buffer.Get()); // the picture still goes out if text cannot be drawn
+        draw_over_picture(back_buffer.Get()); // the picture still goes out if these fail
         return SUCCEEDED(swap_chain_->Present(0, 0));
     }
 
-    void draw_overlay(ID3D11Texture2D* back_buffer) {
-        if (overlay_text_.empty() || !create_overlay_resources(back_buffer)) {
+    void draw_over_picture(ID3D11Texture2D* back_buffer) {
+        const auto cursor = cursor_placement();
+        drawn_cursor_ = cursor;
+        cursor_shape_drawn_ = true;
+        if ((overlay_text_.empty() && !cursor) || !create_draw_target(back_buffer)) {
+            return;
+        }
+        const bool draws_cursor = cursor && create_cursor_bitmap();
+        draw_context_->SetTarget(draw_target_.Get());
+        draw_context_->BeginDraw();
+        draw_overlay();
+        if (draws_cursor) {
+            const D2D1_RECT_F destination{.left = static_cast<float>(cursor->left),
+                                          .top = static_cast<float>(cursor->top),
+                                          .right = static_cast<float>(cursor->right),
+                                          .bottom = static_cast<float>(cursor->bottom)};
+            draw_context_->DrawBitmap(cursor_bitmap_.Get(), &destination, 1.0F,
+                                      D2D1_INTERPOLATION_MODE_LINEAR, nullptr, nullptr);
+        }
+        static_cast<void>(draw_context_->EndDraw()); // a lost drawing is redone next time
+        draw_context_->SetTarget(nullptr);
+    }
+
+    /// The cursor image as a Direct2D bitmap, made once per shape.
+    bool create_cursor_bitmap() {
+        if (cursor_bitmap_ != nullptr) {
+            return true;
+        }
+        const auto& shape = cursor_.shape();
+        if (!shape) {
+            return false;
+        }
+        const CursorImage& image = shape->image;
+        const D2D1_BITMAP_PROPERTIES1 properties{
+            .pixelFormat = {.format = DXGI_FORMAT_B8G8R8A8_UNORM,
+                            .alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED},
+            .dpiX = 96.0F,
+            .dpiY = 96.0F,
+            .bitmapOptions = D2D1_BITMAP_OPTIONS_NONE,
+            .colorContext = nullptr};
+        return SUCCEEDED(draw_context_->CreateBitmap(
+            D2D1_SIZE_U{.width = image.width, .height = image.height}, image.bgra.data(),
+            static_cast<UINT32>(image.width) * 4, &properties, &cursor_bitmap_));
+    }
+
+    /// The overlay text; called between BeginDraw and EndDraw.
+    void draw_overlay() {
+        if (overlay_text_.empty() || !create_text_resources()) {
             return;
         }
         ComPtr<IDWriteTextLayout> layout;
@@ -398,15 +538,11 @@ private:
                               .top = margin,
                               .right = margin + metrics.width + (2 * padding),
                               .bottom = margin + metrics.height + (2 * padding)};
-        draw_context_->SetTarget(draw_target_.Get());
-        draw_context_->BeginDraw();
         draw_context_->FillRoundedRectangle(
             D2D1_ROUNDED_RECT{.rect = box, .radiusX = radius, .radiusY = radius},
             background_brush_.Get());
         draw_context_->DrawTextLayout(D2D1_POINT_2F{.x = margin + padding, .y = margin + padding},
                                       layout.Get(), text_brush_.Get());
-        static_cast<void>(draw_context_->EndDraw()); // a lost frame of text is redrawn next time
-        draw_context_->SetTarget(nullptr);
     }
 
     /// The monitor's scaling, so the overlay has the same size in points as on the Mac.
@@ -415,8 +551,8 @@ private:
         return percent == 0 ? 1.0F : static_cast<float>(percent) / 100.0F;
     }
 
-    /// Direct2D and DirectWrite objects, made on first use of the overlay.
-    bool create_overlay_resources(ID3D11Texture2D* back_buffer) {
+    /// The Direct2D context and its target, made on first use of the overlay or the cursor.
+    bool create_draw_target(ID3D11Texture2D* back_buffer) {
         if (draw_target_ != nullptr) {
             return true;
         }
@@ -430,23 +566,10 @@ private:
             FAILED(draw_factory_->CreateDevice(dxgi_device.Get(), &draw_device)) ||
             FAILED(draw_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
                                                     &draw_context_)) ||
-            FAILED(
-                DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-                                    reinterpret_cast<IUnknown**>(write_factory_.GetAddressOf()))) ||
-            FAILED(write_factory_->CreateTextFormat(
-                kOverlayFontFamily, nullptr, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL, kOverlayFontSize * overlay_scale(), L"",
-                &text_format_)) ||
-            FAILED(draw_context_->CreateSolidColorBrush(
-                D2D1_COLOR_F{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = kOverlayBackgroundOpacity},
-                &background_brush_)) ||
-            FAILED(draw_context_->CreateSolidColorBrush(color(kOverlayTextColor), &text_brush_)) ||
             FAILED(back_buffer->QueryInterface(IID_PPV_ARGS(&surface)))) {
-            release_overlay();
+            release_drawing();
             return false;
         }
-        text_format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         // The flip-model back buffer 0 always names the buffer being drawn, so one target serves
         // every frame.
         const D2D1_BITMAP_PROPERTIES1 properties{
@@ -458,9 +581,33 @@ private:
             .colorContext = nullptr};
         if (FAILED(draw_context_->CreateBitmapFromDxgiSurface(surface.Get(), &properties,
                                                               &draw_target_))) {
-            release_overlay();
+            release_drawing();
             return false;
         }
+        return true;
+    }
+
+    /// The overlay's font and brushes, made on first use of the overlay.
+    bool create_text_resources() {
+        if (text_brush_ != nullptr) {
+            return true;
+        }
+        if (FAILED(
+                DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                                    reinterpret_cast<IUnknown**>(write_factory_.GetAddressOf()))) ||
+            FAILED(write_factory_->CreateTextFormat(
+                kOverlayFontFamily, nullptr, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, kOverlayFontSize * overlay_scale(), L"",
+                &text_format_)) ||
+            FAILED(draw_context_->CreateSolidColorBrush(
+                D2D1_COLOR_F{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = kOverlayBackgroundOpacity},
+                &background_brush_)) ||
+            FAILED(draw_context_->CreateSolidColorBrush(color(kOverlayTextColor), &text_brush_))) {
+            release_text();
+            return false;
+        }
+        text_format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         return true;
     }
 
@@ -472,16 +619,19 @@ private:
                 .a = 1.0F};
     }
 
-    void release_overlay() {
-        draw_target_.Reset();
+    void release_text() {
         text_brush_.Reset();
         background_brush_.Reset();
         text_format_.Reset();
         write_factory_.Reset();
+    }
+
+    void release_drawing() {
+        release_text();
+        cursor_bitmap_.Reset();
+        draw_target_.Reset();
         draw_context_.Reset();
         draw_factory_.Reset();
-        frame_.Reset();
-        frame_valid_ = false;
     }
 
     bool blit(ID3D11Texture2D* source, UINT slice, ID3D11Texture2D* target) {
@@ -515,8 +665,12 @@ private:
                                .top = 0,
                                .right = static_cast<LONG>(stream_.width),
                                .bottom = static_cast<LONG>(stream_.height)};
-        const RECT destination =
-            aspect_fit(stream_.width, stream_.height, target_width, target_height);
+        const PictureRect picture =
+            fit_picture(stream_.width, stream_.height, target_width, target_height);
+        const RECT destination{.left = picture.left,
+                               .top = picture.top,
+                               .right = picture.right,
+                               .bottom = picture.bottom};
         video_context_->VideoProcessorSetStreamSourceRect(processor_.Get(), 0, TRUE, &source_rect);
         video_context_->VideoProcessorSetStreamDestRect(processor_.Get(), 0, TRUE, &destination);
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
@@ -582,7 +736,7 @@ private:
     std::unique_ptr<MfH264Decoder> decoder_;
     ULONGLONG last_keyframe_request_ = 0;
     std::wstring overlay_text_;     // what the overlay shows; empty while hidden
-    ComPtr<ID3D11Texture2D> frame_; // the picture, kept only while the overlay shows
+    ComPtr<ID3D11Texture2D> frame_; // the picture, kept only while something is drawn over it
     bool frame_valid_ = false;
     ComPtr<ID2D1Factory1> draw_factory_;
     ComPtr<ID2D1DeviceContext> draw_context_;
@@ -591,6 +745,12 @@ private:
     ComPtr<IDWriteTextFormat> text_format_;
     ComPtr<ID2D1SolidColorBrush> background_brush_;
     ComPtr<ID2D1SolidColorBrush> text_brush_;
+    CursorTracker cursor_;                    // the shape to draw and where
+    std::optional<PictureRect> drawn_cursor_; // where the last picture shows the cursor
+    bool cursor_shape_drawn_ = false;         // the last picture has the current shape
+    ComPtr<ID2D1Bitmap1> cursor_bitmap_;
+    std::uint64_t last_frame_us_ = 0;                 // steady clock; 0 before the first frame
+    std::optional<std::uint64_t> cursor_deadline_us_; // when redraw_cursor decides again
 
     std::atomic<std::uint64_t> presented_{0};
     std::atomic<std::uint64_t> errors_{0};
@@ -600,8 +760,11 @@ private:
     std::deque<QueuedUnit> queue_;
     bool waiting_for_keyframe_ = true;
     bool stopping_ = false;
-    std::wstring overlay_;         // set by the shell's thread
-    bool overlay_changed_ = false; // tells the decode thread to redraw
+    std::wstring overlay_;                                  // set by the shell's thread
+    bool overlay_changed_ = false;                          // tells the decode thread to redraw
+    std::optional<ViewerCursorShape> pending_cursor_shape_; // set by the core's thread
+    std::optional<ViewerCursorPosition> pending_cursor_position_; // nil until the host sends one
+    bool cursor_changed_ = false; // tells the decode thread to redraw the cursor
     std::thread thread_;
 };
 
