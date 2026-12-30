@@ -854,6 +854,8 @@ TEST(SessionEngine, ACursorPushedBeforeTheStreamsAreConfiguredReachesTheViewer) 
     EXPECT_EQ(sim.viewer.observer.cursor_shapes[0].second, image);
     ASSERT_EQ(sim.viewer.observer.cursor_positions.size(), 1U);
     EXPECT_EQ(sim.viewer.observer.cursor_positions[0].x, 40);
+    EXPECT_EQ(sim.viewer.observer.shapes_before_position[0], 1U)
+        << "the position goes out with the first keyframe, after the shape, not before it";
 }
 
 TEST(SessionEngine, ALostLastCursorPositionStillArrives) {

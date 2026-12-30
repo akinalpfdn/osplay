@@ -259,7 +259,8 @@ private:
         std::vector<std::uint8_t> image;
         std::optional<media::CursorShape> shape; ///< `bgra` views `image`
         std::optional<protocol::CursorPosition> position;
-        TimePoint position_sent;
+        /// When `position` was last sent; repeats follow only a real send.
+        std::optional<TimePoint> position_sent;
         std::size_t position_repeats = 0;
     };
     /// Host: where a stream's cursor is kept: with the stream, or before the streams are

@@ -818,3 +818,12 @@ choices the plan leaves open are logged here.
 **Why:** Desktop Duplication never puts the cursor into the frames, so the host sends it apart (DEVPLAN: lower latency, no re-encode on movement). The Mac, iPad and Android viewers drew it, the Windows viewer did not, so the pointer was missing only from PC to PC. Drawing into the same swap chain keeps one presentation path; a second window brings stacking, hiding and DPI problems and may lag a frame. Compositing on the host would make every movement on a still screen cost an encoded frame and tie the cursor to the video's delay.
 **Trade-offs:** One extra copy of the picture on the GPU per frame while a cursor is known, and one present per cursor movement on a still screen.
 **Revisit if:** The extra copy shows up in measurements on weak GPUs, or a moving cursor stutters while the screen is still.
+
+---
+
+## 2026-12-30 — Host keeps early cursors and repeats the last cursor position (issue #56)
+**Chosen:** The core host keeps the newest cursor shape and position per stream, also when the capture reports them before the streams are configured, and sends both with every keyframe. After a position is really sent, the host sends it again at 50, 200 and 700 ms unless a newer one replaces it. Viewer cores pass a repeated position to the app only once. Viewers keep drawing the old shape until a position names the new one, and draw a late shape at once when the position already names it. Supersedes the trade-off "a cursor that does not move is not recovered until it does" in the 2026-10-18 entry on lost cursor shapes.
+**Alternatives:** Retransmitting positions with NACKs; repeating the position periodically for the whole session; keeping the early cursor in the Windows host engine instead of the core.
+**Why:** A lost last position (the cursor hidden, or come to rest) left a ghost cursor on every viewer until the mouse moved, and a shape reported before the streams existed was dropped. The repeats follow the frame tail repeats already in the core and the wire format is unchanged. Keeping the cursor in the core fixes it for every host that sends a separate cursor.
+**Trade-offs:** Three extra position datagrams after each movement stops. Older viewers see the repeats as identical positions. A position lost together with all three repeats still waits for the next keyframe or movement.
+**Revisit if:** Wi-Fi tests show ghost cursors despite the repeats, or a viewer platform redraws visibly on identical positions.

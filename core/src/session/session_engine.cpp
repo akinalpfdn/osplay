@@ -601,7 +601,8 @@ Status<Error> SessionEngine::configure_streams(const std::vector<protocol::Strea
         auto host_stream = std::make_unique<HostStream>(stream, config_.tunables);
         if (const auto early = early_cursors_.find(stream.stream_id);
             early != early_cursors_.end()) {
-            // Pushed while the stream was being set up; sent with its first keyframe.
+            // Pushed while the stream was being set up; the stream sends it once it starts, with
+            // its first keyframe, and repeats it from then on.
             host_stream->cursor = std::move(early->second);
             if (host_stream->cursor.shape) {
                 host_stream->cursor.shape->bgra = host_stream->cursor.image;
@@ -1189,6 +1190,7 @@ Status<Error> SessionEngine::push_cursor_position(const protocol::CursorPosition
         return Status<Error>::failure(Error::InvalidState);
     }
     cursor->position = position;
+    cursor->position_sent.reset(); // repeated only once it has really been sent
     if (const auto it = host_streams_.find(position.stream_id); it != host_streams_.end()) {
         send_cursor_position(*it->second, now);
     }
@@ -1433,9 +1435,9 @@ void SessionEngine::repeat_cursor_positions(TimePoint now) {
     const auto& delays = config_.tunables.cursor_position_repeat_delays;
     for (auto& [id, stream] : host_streams_) {
         HostCursor& cursor = stream->cursor;
-        if (!cursor.position || !stream->started || stream->paused ||
+        if (!cursor.position || !cursor.position_sent || !stream->started || stream->paused ||
             cursor.position_repeats >= delays.size() ||
-            now - cursor.position_sent < delays.at(cursor.position_repeats)) {
+            now - *cursor.position_sent < delays.at(cursor.position_repeats)) {
             continue;
         }
         ++cursor.position_repeats;
