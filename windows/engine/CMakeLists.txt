@@ -13,6 +13,7 @@ add_library(osplay_engine_logic STATIC
     src/media/pointer_shape.cpp
     src/usb/android_usb_ids.cpp
     src/viewer/monitor_layout.cpp
+    src/viewer/picture_layout.cpp
     src/viewer/viewer_orchestrator.cpp)
 target_include_directories(osplay_engine_logic PUBLIC src)
 target_compile_features(osplay_engine_logic PUBLIC cxx_std_20)
@@ -74,6 +75,7 @@ if(OSPLAY_CORE_BUILD_TESTS)
         tests/virtual_display_hub_test.cpp
         tests/host_orchestrator_test.cpp
         tests/monitor_layout_test.cpp
+        tests/picture_layout_test.cpp
         tests/peer_list_test.cpp
         tests/txt_mapping_test.cpp
         tests/pointer_shape_test.cpp

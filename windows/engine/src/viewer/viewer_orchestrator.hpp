@@ -58,6 +58,10 @@ public:
     void on_access_unit(const osplay_access_unit& unit);
     void on_stream_stopped(std::uint8_t stream_id);
     void on_session_closed();
+    /// The host's cursor, sent apart from the picture: straight to the stream, and kept for a
+    /// stream that starts later.
+    void on_cursor_shape(const osplay_cursor_shape& shape);
+    void on_cursor_position(const osplay_cursor_position& position);
 
     // Platform events, from any thread.
     void set_visible(bool visible);
@@ -88,8 +92,10 @@ private:
 
     mutable std::mutex streams_mutex_; // guards streams_: access units arrive on the I/O thread
     std::map<std::uint8_t, std::unique_ptr<ViewerStream>> streams_;
-    std::map<std::uint8_t, std::uint8_t> monitor_of_; // stream → monitor
-    std::map<std::uint8_t, std::string> overlays_;    // stream → overlay text
+    std::map<std::uint8_t, std::uint8_t> monitor_of_;               // stream → monitor
+    std::map<std::uint8_t, std::string> overlays_;                  // stream → overlay text
+    std::map<std::uint8_t, ViewerCursorShape> cursor_shapes_;       // stream → newest shape
+    std::map<std::uint8_t, ViewerCursorPosition> cursor_positions_; // stream → newest position
 
     std::mutex mutex_;
     std::condition_variable changed_;

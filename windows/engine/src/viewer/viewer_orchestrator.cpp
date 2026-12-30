@@ -1,6 +1,7 @@
 #include "viewer/viewer_orchestrator.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
 #include <memory>
 #include <utility>
@@ -52,9 +53,42 @@ void ViewerOrchestrator::on_session_closed() {
             const std::scoped_lock lock(streams_mutex_);
             closing.swap(streams_);
             monitor_of_.clear();
+            cursor_shapes_.clear();
+            cursor_positions_.clear();
         }
         // Destroyed outside the lock: closing a stream joins its thread.
     });
+}
+
+void ViewerOrchestrator::on_cursor_shape(const osplay_cursor_shape& shape) {
+    const std::size_t expected = std::size_t{shape.width} * shape.height * 4;
+    if (shape.bgra == nullptr || shape.length != expected || expected == 0) {
+        return; // the core checks this already; a wrong buffer must not be read
+    }
+    ViewerCursorShape converted{
+        .shape_id = shape.shape_id,
+        .image = {.width = shape.width,
+                  .height = shape.height,
+                  .hotspot_x = shape.hotspot_x,
+                  .hotspot_y = shape.hotspot_y,
+                  .bgra = std::vector<std::uint8_t>(shape.bgra, shape.bgra + shape.length)}};
+    const std::scoped_lock lock(streams_mutex_);
+    if (const auto it = streams_.find(shape.stream_id); it != streams_.end()) {
+        it->second->set_cursor_shape(converted);
+    }
+    cursor_shapes_[shape.stream_id] = std::move(converted);
+}
+
+void ViewerOrchestrator::on_cursor_position(const osplay_cursor_position& position) {
+    const ViewerCursorPosition converted{.visible = position.visible != 0,
+                                         .shape_id = position.shape_id,
+                                         .x = position.x,
+                                         .y = position.y};
+    const std::scoped_lock lock(streams_mutex_);
+    if (const auto it = streams_.find(position.stream_id); it != streams_.end()) {
+        it->second->move_cursor(converted);
+    }
+    cursor_positions_[position.stream_id] = converted;
 }
 
 void ViewerOrchestrator::set_visible(bool visible) {
@@ -167,6 +201,16 @@ void ViewerOrchestrator::start(const osplay_stream_config& stream) {
         if (const auto overlay = overlays_.find(stream.stream_id); overlay != overlays_.end()) {
             started_stream->set_overlay(overlay->second);
         }
+        // The cursor may have arrived before the stream was ready; it is sent again only after
+        // the next keyframe or movement.
+        if (const auto shape = cursor_shapes_.find(stream.stream_id);
+            shape != cursor_shapes_.end()) {
+            started_stream->set_cursor_shape(shape->second);
+        }
+        if (const auto position = cursor_positions_.find(stream.stream_id);
+            position != cursor_positions_.end()) {
+            started_stream->move_cursor(position->second);
+        }
     }
     if (!visible_) {
         static_cast<void>(core_->pause_stream(stream.stream_id));
@@ -203,6 +247,8 @@ void ViewerOrchestrator::stop(std::uint8_t stream_id, bool tell_host) {
             streams_.erase(it);
         }
         monitor_of_.erase(stream_id);
+        cursor_shapes_.erase(stream_id);
+        cursor_positions_.erase(stream_id);
     }
     if (stopped && tell_host) {
         static_cast<void>(core_->stop_stream(stream_id));

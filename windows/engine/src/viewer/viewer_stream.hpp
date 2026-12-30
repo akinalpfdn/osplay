@@ -4,6 +4,7 @@
 // covering one monitor), or a fake in tests. The orchestrator only sees this interface.
 
 #include "host/stream_pipeline.hpp"
+#include "viewer/picture_layout.hpp"
 
 #include <osplay/osplay.h>
 
@@ -43,6 +44,10 @@ public:
     virtual void set_visible(bool visible) = 0;
     /// One line of UTF-8 drawn over the picture; empty hides it. Never blocks.
     virtual void set_overlay(const std::string& text) = 0;
+    /// The host's cursor image, drawn over the picture. Never blocks.
+    virtual void set_cursor_shape(const ViewerCursorShape& shape) = 0;
+    /// Where the host's cursor is; only the newest position is drawn. Never blocks.
+    virtual void move_cursor(const ViewerCursorPosition& position) = 0;
     [[nodiscard]] virtual ViewerStreamStats stats() const = 0;
 };
 
