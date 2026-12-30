@@ -184,7 +184,25 @@ typedef struct osplay_engine_host_config {
      * mode. 0 × 0: streams at the monitor's own size. */
     uint32_t max_stream_width;
     uint32_t max_stream_height;
+    /* The GPU the virtual monitors render on: a name from osplay_engine_list_gpus, or NULL or ""
+     * for the Virtual Display Driver's default. While another session streams, new monitors use
+     * its GPU instead. */
+    const char* gpu_name_utf8;
 } osplay_engine_host_config;
+
+#define OSPLAY_ENGINE_GPU_NAME_SIZE 129 /* 128 bytes of UTF-8 and the NUL */
+#define OSPLAY_ENGINE_MAX_GPUS 8
+
+/* A GPU the virtual monitors can render on. */
+typedef struct osplay_engine_gpu {
+    char name_utf8[OSPLAY_ENGINE_GPU_NAME_SIZE];
+    uint8_t has_h264_encoder; /* 1 when Media Foundation lists a hardware H.264 encoder for it */
+} osplay_engine_gpu;
+
+/* Fills up to `capacity` of this PC's hardware GPUs (software adapters left out), in DXGI's
+ * order, and writes the number stored to `out_count`. */
+OSPLAY_ENGINE_API osplay_engine_result osplay_engine_list_gpus(osplay_engine_gpu* out_gpus,
+                                                               size_t capacity, size_t* out_count);
 
 /*
  * Callbacks run on engine threads and must return quickly; they must not call

@@ -69,10 +69,15 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>After an accepted role swap: the role this PC takes once the session has closed.</summary>
     private sealed record PendingSwap(ConnectionMode Role, string PeerDeviceId, string PeerName);
 
+    /// <summary>What a host session was started with; a waiting session with other values is restarted.</summary>
+    private sealed record HostSettings(uint MillibitsPerPixel, (uint Width, uint Height) StreamBox, string Gpu);
+
     /// <summary>One host session (DEVPLAN Phase 13b part SYM-03).</summary>
-    private sealed class HostEntry(EngineHost host)
+    private sealed class HostEntry(EngineHost host, HostSettings settings)
     {
         public EngineHost Host { get; } = host;
+
+        public HostSettings Settings { get; } = settings;
 
         /// <summary>Its row in the panel; null while it waits for a viewer.</summary>
         public ViewerItem? Viewer { get; set; }
@@ -461,8 +466,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _startingListener = true;
         try
         {
+            HostSettings settings = CurrentHostSettings();
             (EngineResult started, EngineHost? host) = await EngineHost
-                .StartAsync(_dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _sharePort, _settings.StreamSize.Box())
+                .StartAsync(
+                    _dispatcher, _deviceName, settings.MillibitsPerPixel, _sharePort, settings.StreamBox, settings.Gpu)
                 .ConfigureAwait(true);
             if (host is null)
             {
@@ -504,7 +511,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 _advertiser = advertiser;
                 _advertisedPort = host.ControlPort;
             }
-            AddHost(host);
+            AddHost(host, settings);
         }
         finally
         {
@@ -512,9 +519,12 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void AddHost(EngineHost host)
+    private HostSettings CurrentHostSettings() =>
+        new(_settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(), _settings.VirtualDisplayGpu);
+
+    private void AddHost(EngineHost host, HostSettings settings)
     {
-        var entry = new HostEntry(host);
+        var entry = new HostEntry(host, settings);
         _hosts.Add(entry);
         Attach(host);
         host.PeerArrived += (platform, name) => OnViewerArrived(entry, platform, name);
@@ -527,6 +537,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             }
         };
         UpdateSharingStatus();
+        if (settings != CurrentHostSettings())
+        {
+            _ = RestartStaleWaitingHostsAsync(); // a setting changed while this session was starting
+        }
     }
 
     /// <summary>
@@ -569,8 +583,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _ = _usbStarting.Add(device);
         try
         {
+            HostSettings settings = CurrentHostSettings();
             (EngineResult started, EngineHost? host) = await EngineHost
-                .StartUsbAsync(_dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(), device)
+                .StartUsbAsync(
+                    _dispatcher, _deviceName, settings.MillibitsPerPixel, settings.StreamBox, settings.Gpu, device)
                 .ConfigureAwait(true);
             if (host is null)
             {
@@ -583,7 +599,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 await host.DisposeAsync().ConfigureAwait(true); // switched off meanwhile
                 return;
             }
-            AddHost(host);
+            AddHost(host, settings);
         }
         finally
         {
@@ -647,9 +663,11 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _ = _accessoryStarting.Add(accessory);
         try
         {
+            HostSettings settings = CurrentHostSettings();
             (EngineResult started, EngineHost? host) = await EngineHost
                 .StartAccessoryAsync(
-                    _dispatcher, _deviceName, _settings.Quality.MillibitsPerPixel(), _settings.StreamSize.Box(), watcher, accessory)
+                    _dispatcher, _deviceName, settings.MillibitsPerPixel, settings.StreamBox, settings.Gpu, watcher,
+                    accessory)
                 .ConfigureAwait(true);
             if (host is null)
             {
@@ -662,7 +680,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 await host.DisposeAsync().ConfigureAwait(true); // switched off meanwhile
                 return;
             }
-            AddHost(host);
+            AddHost(host, settings);
         }
         finally
         {
@@ -1418,8 +1436,31 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 RegisterConnectHotkey();
                 OnPropertyChanged(nameof(ConnectHint));
                 break;
+            case nameof(AppSettings.Quality):
+            case nameof(AppSettings.StreamSize):
+            case nameof(AppSettings.VirtualDisplayGpu):
+                _ = RestartStaleWaitingHostsAsync();
+                break;
             default:
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Sessions still waiting for a viewer were started with the settings of their time; one with older
+    /// quality, stream size or GPU is stopped, and its closing path starts it again with the current
+    /// ones (<see cref="OnClosedAsync"/>), so the next connection uses them. Connected viewers keep theirs.
+    /// </summary>
+    private async Task RestartStaleWaitingHostsAsync()
+    {
+        if (Mode != ConnectionMode.Sharing)
+        {
+            return;
+        }
+        HostSettings current = CurrentHostSettings();
+        foreach (HostEntry entry in _hosts.Where(h => h.Viewer is null && h.Settings != current).ToList())
+        {
+            await entry.Host.StopAsync().ConfigureAwait(true);
         }
     }
 

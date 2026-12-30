@@ -790,3 +790,24 @@ choices the plan leaves open are logged here.
 **Why:** A window next to the icon shows where the app lives and that it runs, without asking anything. A login launch must stay quiet, and telling it apart is unreliable with `SMAppService`, so only the first launch and explicit reopens qualify. Clicking the status item keeps SwiftUI's window and behaviour instead of rebuilding the menu.
 **Trade-offs:** Finding the status item's button relies on AppKit's view hierarchy; if a macOS release changes it, the menu just does not open by itself (a log line says so). Existing users see the menu or panel once after updating.
 **Revisit if:** A macOS release breaks the status item lookup, or SwiftUI adds a way to open a `MenuBarExtra`.
+
+## 2026-11-26 — The Mac app stays on GitHub; iPad and Apple TV go to the App Store
+**Chosen:** User decision: only the iPad and Apple TV apps (one App Store record, `com.akinalpfdn.osplay.ipad`) are submitted to the App Store. The Mac app stays a notarized DMG on GitHub with both roles. The store apps link to the Mac and Windows downloads (a QR code on Apple TV, which cannot open links).
+**Alternatives:** A sandboxed, display-only Mac App Store build next to the GitHub one; the full Mac app in the store.
+**Why:** Extending a Mac needs virtual displays, which macOS offers only through the private `CGVirtualDisplay` class, and the sound permission check uses private TCC functions; App Review rejects private API (guideline 2.5.1). Store apps must be sandboxed, which very likely blocks the usbmuxd socket the iPad cable uses. A display-only Mac build would split the Mac app in two and raise "why can't it extend" questions.
+**Trade-offs:** Mac users find Osplay only through GitHub and the README.
+**Revisit if:** macOS gains a public virtual display API, or users ask for a store Mac app that only acts as a display.
+
+## 2026-12-05 — "Sharp text, more space": scaled HiDPI on the Mac's virtual displays
+**Chosen:** User decision: a fourth resolution choice per viewer. The display looks like three quarters of the remote monitor (1440×810 on 1080p, 1920×1080 on 1440p), the window server renders it at twice that, and capture scales it down to the monitor, as macOS does for scaled modes on a real monitor. The virtual display's colour profile is left as it is.
+**Alternatives:** Keeping the user's resolution from System Settings across reconnects; setting sRGB chromaticities on the virtual display, as a tester's report suggested.
+**Why:** On a 1080p or 1440p viewer, one point per pixel gives thin, soft text (macOS has no subpixel smoothing) and the crisp 2× mode leaves too little space. The ¾ mode was already offered but every connection reset it. A hardware test measured the virtual display's default colours as identical to sRGB (primaries, white and 50 % grey), so the colour change would have changed nothing.
+**Trade-offs:** 2.25 times the pixels to render and capture; the stream itself stays at the monitor's size, so the bitrate does not change.
+**Revisit if:** Users want any System Settings resolution to persist, or a colour shift is measured on real hardware.
+
+## 2026-12-12 — Windows host: a GPU choice for the virtual displays, not an encoder choice (issue #64)
+**Chosen:** User decision: diagnostics for every encoder start (capture GPU, each encoder with the step and HRESULT at which it refused, the PC's GPUs with or without an H.264 encoder, and a hint), and a "Virtual display GPU" setting (Automatic by default, which keeps the driver's default) that sets the Virtual Display Driver's GPU friendly name. While another session streams, new monitors keep that session's GPU, since the helper takes one GPU for every device.
+**Alternatives:** Letting the user pick the encoder; switching the GPU automatically when no encoder accepts the capture.
+**Why:** Capture runs on the GPU the virtual display is attached to, and an encoder only accepts a device of its own GPU, so picking an encoder of another GPU cannot work; the GPU that renders the displays is what decides. Every encoder is already tried. Switching automatically could break setups that work today, and on a PC with an integrated and a discrete GPU the cause is not yet measured (the reporter's diagnostics will show it).
+**Trade-offs:** The user has to find and choose the setting; the driver matching the name against the adapter description is not yet verified on a two-GPU PC.
+**Revisit if:** Diagnostics show the driver ignores the name, or reports show the same failure often enough to pick a GPU with an encoder automatically.

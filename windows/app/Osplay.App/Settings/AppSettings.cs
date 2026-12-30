@@ -73,6 +73,13 @@ public sealed partial class AppSettings : ObservableObject
     [ObservableProperty]
     private bool _hasShownPanel;
 
+    /// <summary>
+    /// The GPU the virtual displays render on, by the engine's GPU name; empty for the driver's default
+    /// (issue #64).
+    /// </summary>
+    [ObservableProperty]
+    private string _virtualDisplayGpu = string.Empty;
+
     /// <summary>Monitors not offered to hosts, by <see cref="MonitorKey"/>.</summary>
     [ObservableProperty]
     private IReadOnlyList<string> _excludedMonitors = [];
@@ -135,6 +142,7 @@ public sealed partial class AppSettings : ObservableObject
             PcNetworkPassword = stored.PcNetworkPassword ?? string.Empty;
             PlaysSound = stored.PlaysSound;
             HasShownPanel = stored.HasShownPanel;
+            VirtualDisplayGpu = stored.VirtualDisplayGpu ?? string.Empty;
             ConnectHotkey = stored.ConnectKey == 0
                 ? HotkeyGesture.DefaultConnect
                 : new HotkeyGesture(stored.ConnectModifiers, stored.ConnectKey);
@@ -154,8 +162,8 @@ public sealed partial class AppSettings : ObservableObject
             Quality, ViewerHotkey.Modifiers, ViewerHotkey.VirtualKey, ShowsStatsOverlay, ChecksForUpdates, LastUpdateCheck,
             [.. ExcludedMonitors], SwapHotkey.Modifiers, SwapHotkey.VirtualKey,
             StatsHotkey.Modifiers, StatsHotkey.VirtualKey, StreamSize, PcNetworkName, PcNetworkPassword,
-            PlaysSound, HasShownPanel, ConnectHotkey.Modifiers, ConnectHotkey.VirtualKey, ConnectsAtLaunch,
-            LastHostId, LastHostName);
+            PlaysSound, HasShownPanel, VirtualDisplayGpu, ConnectHotkey.Modifiers, ConnectHotkey.VirtualKey,
+            ConnectsAtLaunch, LastHostId, LastHostName);
         try
         {
             _ = Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -173,6 +181,6 @@ public sealed partial class AppSettings : ObservableObject
         uint SwapModifiers = 0, uint SwapKey = 0, uint StatsModifiers = 0, uint StatsKey = 0,
         StreamSizePreset StreamSize = StreamSizePreset.Hd1080, string? PcNetworkName = null,
         string? PcNetworkPassword = null, bool PlaysSound = true, bool HasShownPanel = false,
-        uint ConnectModifiers = 0, uint ConnectKey = 0, bool ConnectsAtLaunch = true, string? LastHostId = null,
-        string? LastHostName = null);
+        string? VirtualDisplayGpu = null, uint ConnectModifiers = 0, uint ConnectKey = 0,
+        bool ConnectsAtLaunch = true, string? LastHostId = null, string? LastHostName = null);
 }

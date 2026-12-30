@@ -10,7 +10,7 @@ final class CGVirtualDisplayProvider: VirtualDisplayProviding {
     var displays: [any VirtualDisplayHandle] { handles }
 
     func createDisplay(
-        _ configuration: VirtualDisplayConfiguration
+        _ configuration: VirtualDisplayConfiguration, spacerCount: Int
     ) throws(VirtualDisplayError)
         -> any VirtualDisplayHandle
     {
@@ -20,15 +20,52 @@ final class CGVirtualDisplayProvider: VirtualDisplayProviding {
             throw .duplicateIdentity
         }
 
-        let display = try Self.makeDisplay(configuration)
+        let display = try Self.withSpacers(spacerCount) { () throws(VirtualDisplayError) in
+            try Self.makeDisplay(configuration)
+        }
         let handle = CGVirtualDisplayHandle(display: display, configuration: configuration) { [weak self] handle in
             self?.handles.removeAll { $0 === handle }
         }
         handles.append(handle)
         Log.virtualDisplay.info(
-            "Created display \(display.displayID) \(configuration.pixelSize.description, privacy: .public) hiDPI=\(configuration.isHiDPI)"
+            "Created display \(display.displayID) \(configuration.pixelSize.description, privacy: .public) hiDPI=\(configuration.isHiDPI) spacers=\(spacerCount)"
         )
         return handle
+    }
+
+    /// Runs `create` while `count` spacer displays are online; they go when it returns.
+    private static func withSpacers(
+        _ count: Int, _ create: () throws(VirtualDisplayError) -> CGVirtualDisplay
+    ) throws(VirtualDisplayError) -> CGVirtualDisplay {
+        let spacers = (0..<count).compactMap(makeSpacer)
+        return try withExtendedLifetime(spacers) { () throws(VirtualDisplayError) in try create() }
+    }
+
+    /// The smallest display the window server accepts; it exists only while another is made.
+    private static func makeSpacer(_ index: Int) -> CGVirtualDisplay? {
+        let size = Tunables.VirtualDisplay.spacerPixelSize
+        let descriptor = CGVirtualDisplayDescriptor()
+        descriptor.queue = DispatchQueue.main
+        descriptor.name = "Osplay spacer"
+        descriptor.maxPixelsWide = UInt32(size.width)
+        descriptor.maxPixelsHigh = UInt32(size.height)
+        descriptor.sizeInMillimeters = Tunables.VirtualDisplay.spacerSizeMillimeters
+        descriptor.vendorID = VirtualDisplayIdentity.osplayVendorID
+        descriptor.productID = VirtualDisplayIdentity.spacerProductID
+        descriptor.serialNum = UInt32(index + 1)
+        let settings = CGVirtualDisplaySettings()
+        settings.modes = [
+            CGVirtualDisplayMode(
+                width: UInt32(size.width), height: UInt32(size.height),
+                refreshRate: Tunables.VirtualDisplay.spacerRefreshRate)
+        ]
+        guard let display = CGVirtualDisplay(descriptor: descriptor), display.displayID != kCGNullDirectDisplay,
+            display.apply(settings)
+        else {
+            Log.virtualDisplay.error("Spacer display creation failed")
+            return nil
+        }
+        return display
     }
 
     func destroyAll() {

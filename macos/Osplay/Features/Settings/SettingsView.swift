@@ -153,6 +153,7 @@ private struct DisplaySettings: View {
                         ) {
                             Text("settings.hiDPI.automatic").tag(HiDPIChoice.automatic)
                             Text("settings.hiDPI.always").tag(HiDPIChoice.always)
+                            Text("settings.hiDPI.scaled").tag(HiDPIChoice.scaled)
                             Text("settings.hiDPI.never").tag(HiDPIChoice.never)
                         }
                     }

@@ -113,6 +113,8 @@ internal static class NativeSizes
     public const int AddressSize = 64;
     public const int MaxStreams = 4;
     public const int MaxMonitors = 4;
+    public const int GpuNameSize = 129;
+    public const int MaxGpus = 8;
     public const uint ProtocolVersion = 1;
 }
 
@@ -188,6 +190,15 @@ internal struct NativeHostConfig
     public ushort ControlPort;
     public uint MaxStreamWidth;
     public uint MaxStreamHeight;
+    public nint GpuName;
+}
+
+/// <summary>osplay_engine_gpu.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeGpu
+{
+    public fixed byte Name[NativeSizes.GpuNameSize];
+    public byte HasH264Encoder;
 }
 
 /// <summary>osplay_engine_host_callbacks.</summary>

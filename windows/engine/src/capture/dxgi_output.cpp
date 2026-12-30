@@ -1,5 +1,7 @@
 #include "capture/dxgi_output.hpp"
 
+#include "encode/gpu_encoders.hpp"
+
 #include <d3d11_4.h>
 
 #include <array>
@@ -56,6 +58,9 @@ open_duplication_target(const std::wstring& gdi_name) {
     ComPtr<ID3D11Multithread> multithread;
     if (SUCCEEDED(target.device.As(&multithread))) {
         multithread->SetMultithreadProtected(TRUE);
+    }
+    if (DXGI_ADAPTER_DESC1 adapter_desc{}; SUCCEEDED(adapter->GetDesc1(&adapter_desc))) {
+        target.adapter_name = utf8(std::data(adapter_desc.Description));
     }
     const RECT& desktop = found_desc.DesktopCoordinates;
     target.rect = MonitorRect{

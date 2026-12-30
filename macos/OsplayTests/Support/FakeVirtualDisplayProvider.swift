@@ -12,18 +12,20 @@ final class FakeVirtualDisplayProvider: VirtualDisplayProviding {
     var hidesHiDPIModes = false
     private(set) var handles: [FakeVirtualDisplayHandle] = []
     private(set) var createdConfigurations: [VirtualDisplayConfiguration] = []
+    private(set) var spacerCounts: [Int] = []
     private var nextDisplayID: CGDirectDisplayID = 100
 
     var displays: [any VirtualDisplayHandle] { handles }
 
     func createDisplay(
-        _ configuration: VirtualDisplayConfiguration
+        _ configuration: VirtualDisplayConfiguration, spacerCount: Int
     ) throws(VirtualDisplayError)
         -> any VirtualDisplayHandle
     {
         if let creationError { throw creationError }
         if failingCreationIndex == createdConfigurations.count { throw .creationFailed }
         createdConfigurations.append(configuration)
+        spacerCounts.append(spacerCount)
         let handle = FakeVirtualDisplayHandle(
             displayID: nextDisplayID,
             configuration: configuration,

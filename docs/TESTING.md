@@ -66,6 +66,7 @@ Run the iPad app from Xcode (BUILDING.md) or TestFlight. The computer runs Ospla
 | T4 | Background | During T1, go to the Home Screen, wait 10 s, open Osplay again | The Mac display goes away while Osplay is in the background and comes back by itself |
 | T5 | Old computer | A computer with Osplay 0.1.1 shares its screen | Listed with "Update Osplay on this computer"; tapping it explains, no connection attempt |
 | T6 | Revoke | iPad Settings › Paired computers → swipe → Revoke, then connect | Refused at once without a code; Remove makes it ask for a code again |
+| T7 | Download link | iPad Settings › Osplay for Mac and Windows › Download for Mac or Windows | Safari opens the README at its install section |
 
 The same cases apply to the Android app (A1–A6 for T1–T6), run from Android Studio or Google Play
 on a phone or tablet with Android 12 or later.
@@ -135,6 +136,7 @@ latency on hardware are not covered.
 | ATV3 | Apple TV 1080p | Simulator "Apple TV 4K (at 1080p)"; ATV1 | A 1920×1080 display at full size |
 | ATV4 | Remote | During ATV1 press Return, move along the controls, press Escape twice | Return shows the controls and focuses the statistics button; the first Escape hides them, the second ends the session |
 | ATV5 | Wording | Home screen and Settings | They say Apple TV, never iPad; no USB cable section |
+| ATV6 | Download code | Settings › Osplay for Mac and Windows; scan the QR code with a phone | The phone opens the README at its install section; the short address is readable under the code |
 
 ## TVs (simulated)
 
@@ -204,6 +206,8 @@ inside the same app and shows what that viewer hears.
 | Q3 | Copy diagnostics | Settings › Advanced → **Copy diagnostics**, paste into a text editor | Versions, settings and recent log lines; no device names, keys or IP addresses |
 | Q4 | Latency | TROUBLESHOOTING.md "Measuring latency" | Median under 40 ms wired, under 60 ms on 5 GHz Wi-Fi |
 | Q5 | One-hour session | UC1 with a video playing on one Mac display for 60 min | Memory of Osplay (Activity Monitor, Task Manager) does not grow after the first minutes; the overlay's frame rate stays the same as at the start |
+| Q6 | Virtual display GPU (Windows host) | Settings › Advanced: the picker lists Automatic and every GPU; on a PC with two GPUs choose the one with an H.264 encoder, then connect; change Quality while sharing and connect again | The displays render on the chosen GPU (Windows display settings › Advanced display) and Copy diagnostics names it; the first connection after a Quality or GPU change already uses the new value |
+| Q7 | Sidecar beside Osplay (Mac host, issue #71) | With an iPad on Sidecar, start a session (or the Debug loopback); reconnect Sidecar; then end and start the session again while Sidecar stays | The viewer always shows its own display and the iPad its own desktop; the log names every Osplay display's unit number and the spacers used |
 
 ## Results
 
@@ -215,3 +219,5 @@ inside the same app and shows what that viewer hears.
 | 2026-10-27 | `e00a28d` | Wi-Fi | T1 (Mac → iPad A16) | Pass | The iPad listed the Mac once Local Network access was granted |
 | 2026-10-27 | `8d766c6` | Wi-Fi | A1 (Mac → Galaxy S23 Ultra) | Pass | |
 | 2026-10-27 | `ed98792` | USB, Wi-Fi off | U1 (Mac → iPad A16 over the cable) | Pass | Pulling the cable ends the session at once |
+| 2026-12-12 | `278a0f6` | Wi-Fi | Q3, Q6 on a one-GPU PC (RTX 3080): picker, Quality change takes effect on the first connection, diagnostics name the capture GPU and the accepted encoder | Pass | Q6 on a two-GPU PC (issue #64) still to run; engine ctest 342/342 |
+| 2026-12-30 | `e147fd4` | Wi-Fi | Q7 on a MacBook Air M3 with an iPad on wireless Sidecar, Debug loopback | Pass | Both new sessions got Sidecar's unit 4 and were made again with one spacer (unit 5); the reconnected Sidecar took 4, so the in-session replacement ran only in the hardware tests |

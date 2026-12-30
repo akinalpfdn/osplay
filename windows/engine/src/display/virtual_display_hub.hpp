@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -55,9 +56,11 @@ public:
                       std::unique_ptr<DisplayModeApplier> mode_applier);
 
     /// Replaces this owner's monitors with these on free driver devices; the other owners'
-    /// monitors keep running.
+    /// monitors keep running. While they run on another GPU than requested, the new monitors use
+    /// theirs and `joined_gpu` (when given) receives its name; otherwise it is reset.
     [[nodiscard]] win::Expected<std::vector<std::wstring>, DisplayError>
-    create_monitors(const void* owner, std::span<const VirtualMonitorConfig> configs);
+    create_monitors(const void* owner, std::span<const VirtualMonitorConfig> configs,
+                    std::optional<std::string>* joined_gpu = nullptr);
     [[nodiscard]] win::Status<DisplayError> remove_monitors(const void* owner);
     [[nodiscard]] win::Status<DisplayError> set_scale(const std::wstring& name,
                                                       std::uint16_t percent);
@@ -103,10 +106,12 @@ public:
                                         std::uint16_t percent) override;
     win::Expected<VirtualMonitorStatus, DisplayError> status() override;
     [[nodiscard]] std::size_t available_monitors() const override;
+    [[nodiscard]] std::optional<std::string> joined_gpu() const override;
 
 private:
     std::shared_ptr<VirtualDisplayHub> hub_;
     std::atomic<std::size_t> own_{0};
+    std::optional<std::string> joined_gpu_; // the session's worker thread only
 };
 
 [[nodiscard]] DisplayError to_display_error(win::helper::ResultCode code);

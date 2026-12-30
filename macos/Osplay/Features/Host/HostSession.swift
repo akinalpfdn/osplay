@@ -90,6 +90,10 @@ actor HostSession {
     private let budget: DisplayBudget
     private let dump: StreamDump?
     private var pipelines: [UInt8: StreamPipeline] = [:]
+    /// The displays streaming now, as last reported with `.streaming`.
+    private var lentDisplays: [LentDisplay] = []
+    private let displayAdditions: @Sendable () async -> AsyncStream<Void>
+    private var unitWatch: Task<Void, Never>?
     /// Taken from `budget` for this viewer; given back as its displays go.
     private var heldDisplays = 0
     private var failure: HostSessionError?
@@ -98,8 +102,12 @@ actor HostSession {
         core: any HostCoreSession, policy: @escaping @Sendable () async -> HostDisplayPolicy,
         displays: any DisplayLending, budget: DisplayBudget = DisplayBudget(),
         captures: any ScreenCaptureMaking, encoders: any VideoEncoderMaking, permissions: any PermissionChecking,
-        audioCaptures: any SystemAudioCaptureMaking = ProcessTapCaptureFactory(), dumpDirectory: URL? = nil
+        audioCaptures: any SystemAudioCaptureMaking = ProcessTapCaptureFactory(), dumpDirectory: URL? = nil,
+        displayAdditions: @escaping @Sendable () async -> AsyncStream<Void> = {
+            await MainActor.run { DisplayAdditions.stream() }
+        }
     ) {
+        self.displayAdditions = displayAdditions
         self.audioCaptures = audioCaptures
         self.core = core
         self.policy = policy
@@ -298,7 +306,65 @@ actor HostSession {
             end(with: .session(.internalFailure))
             return
         }
+        lentDisplays = lent
         eventSink.yield(.streaming(lent))
+        await watchUnitNumbers()
+    }
+
+    /// A display added later (Sidecar connecting) can take the unit number of one of this
+    /// session's displays, and ScreenCaptureKit then captures the wrong one (issue #71).
+    private func watchUnitNumbers() async {
+        let additions = await displayAdditions()
+        unitWatch?.cancel()
+        // The streams stopped while the watch was being set up.
+        guard !pipelines.isEmpty else { return }
+        unitWatch = Task { [weak self] in
+            for await _ in additions {
+                // Cancellation means the streams stopped; the check below is then skipped.
+                try? await Task.sleep(for: Tunables.VirtualDisplay.unitCheckDelay)
+                guard !Task.isCancelled else { return }
+                await self?.replaceCollidingDisplays()
+            }
+        }
+    }
+
+    /// Moves each stream whose display was made again onto the new display.
+    private func replaceCollidingDisplays() async {
+        let replacements: [DisplayReplacement]
+        do throws(VirtualDisplayError) {
+            replacements = try await displays.replaceCollidingDisplays()
+        } catch {
+            end(with: .display(error))
+            return
+        }
+        guard !replacements.isEmpty, failure == nil else { return }
+        for replacement in replacements {
+            guard let (streamID, old) = pipelines.first(where: { $0.value.displayID == replacement.old }) else {
+                await displays.returnDisplay(replacement.new)
+                continue
+            }
+            await old.stop()
+            // The viewer stopped this stream or the session ended meanwhile.
+            guard pipelines[streamID] === old else {
+                await displays.returnDisplay(replacement.new)
+                continue
+            }
+            let pipeline = makePipeline(old.stream, displayID: replacement.new)
+            pipelines[streamID] = pipeline
+            do throws(StreamFailure) {
+                try await pipeline.start()
+            } catch {
+                end(with: .stream(error))
+                return
+            }
+            lentDisplays = lentDisplays.map { display in
+                guard display.displayID == replacement.old else { return display }
+                return LentDisplay(
+                    monitor: display.monitor, displayID: replacement.new, arrangement: display.arrangement)
+            }
+            Log.host.info("Stream \(streamID) moved from display \(replacement.old) to \(replacement.new)")
+        }
+        eventSink.yield(.streaming(lentDisplays))
     }
 
     private func makePipeline(_ stream: StreamConfiguration, displayID: CGDirectDisplayID) -> StreamPipeline {
@@ -335,11 +401,15 @@ actor HostSession {
         guard let pipeline = pipelines.removeValue(forKey: streamID) else { return }
         await pipeline.stop()
         await displays.returnDisplay(pipeline.displayID)
+        lentDisplays.removeAll { $0.displayID == pipeline.displayID }
         heldDisplays -= 1
         budget.giveBack(1)
     }
 
     private func stopStreams() async {
+        unitWatch?.cancel()
+        unitWatch = nil
+        lentDisplays = []
         let running = pipelines.keys.sorted().compactMap { pipelines[$0] }
         pipelines.removeAll()
         for pipeline in running {

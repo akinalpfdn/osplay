@@ -10,6 +10,12 @@ struct LentDisplay: Sendable, Hashable {
     var arrangement: ArrangedMonitor?
 }
 
+/// A lent display made again under a new ID, so it no longer shares another display's unit number.
+struct DisplayReplacement: Sendable, Equatable {
+    let old: CGDirectDisplayID
+    let new: CGDirectDisplayID
+}
+
 /// Creates the virtual displays a host session streams; injected so the session can be tested
 /// without the window server.
 @MainActor
@@ -21,6 +27,9 @@ protocol DisplayLending: AnyObject, Sendable {
     ) async throws(VirtualDisplayError) -> [LentDisplay]
     func returnDisplay(_ displayID: CGDirectDisplayID)
     func returnAll()
+    /// Makes again every lent display that shares its unit number with another display (one that
+    /// connected later, like Sidecar), keeping its resolution and place (issue #71).
+    func replaceCollidingDisplays() async throws(VirtualDisplayError) -> [DisplayReplacement]
 }
 
 /// One per host session: it returns only the displays it lent, since every session of this Mac
@@ -28,17 +37,24 @@ protocol DisplayLending: AnyObject, Sendable {
 @MainActor
 final class VirtualDisplayLender: DisplayLending {
     private let provider: any VirtualDisplayProviding
+    private let online: any OnlineDisplayReading
     private let isHiDPI: Bool
     private var handles: [any VirtualDisplayHandle] = []
+    /// Displays that kept sharing a number after every try; making them again would not help, and
+    /// every display made is a new display change to answer.
+    private var unseparable: Set<CGDirectDisplayID> = []
+    /// Displays this lender removed; the online list may still name them for a moment.
+    private var departed: Set<CGDirectDisplayID> = []
 
     typealias Arrange = @MainActor ([(id: CGDirectDisplayID, origin: CGPoint)]) throws(VirtualDisplayError) -> Void
     private let arrange: Arrange
 
     init(
-        provider: any VirtualDisplayProviding, isHiDPI: Bool = Tunables.Host.defaultHiDPI,
-        arrange: @escaping Arrange = DisplayArranger.apply
+        provider: any VirtualDisplayProviding, online: any OnlineDisplayReading = SystemOnlineDisplays(),
+        isHiDPI: Bool = Tunables.Host.defaultHiDPI, arrange: @escaping Arrange = DisplayArranger.apply
     ) {
         self.provider = provider
+        self.online = online
         self.isHiDPI = isHiDPI
         self.arrange = arrange
     }
@@ -55,8 +71,11 @@ final class VirtualDisplayLender: DisplayLending {
                 lent.append((monitor, handle))
             }
             var sizes: [(id: UInt8, name: String, size: CGSize)] = []
+            for index in lent.indices {
+                try await lent[index].1.waitUntilReady()
+                lent[index].1 = try await separated(lent[index].1)
+            }
             for (monitor, handle) in lent {
-                try await handle.waitUntilReady()
                 let resolution = try Self.activateInitialResolution(on: handle, for: monitor, choice: hiDPI)
                 let points = CGSize(width: resolution.points.width, height: resolution.points.height)
                 sizes.append((monitor.id, handle.configuration.name, points))
@@ -86,8 +105,115 @@ final class VirtualDisplayLender: DisplayLending {
     func returnAll() {
         let lent = handles
         handles = []
+        unseparable = []
         for handle in lent {
             handle.destroy()
+        }
+    }
+
+    func replaceCollidingDisplays() async throws(VirtualDisplayError) -> [DisplayReplacement] {
+        let candidates = handles.map(\.displayID).filter { !unseparable.contains($0) }
+        let units = knownUnits()
+        Log.virtualDisplay.info("Unit numbers after a display change: \(Self.describe(units), privacy: .public)")
+        var replacements: [DisplayReplacement] = []
+        for displayID in DisplayUnits.colliding(candidates, units: units) {
+            guard let old = handles.first(where: { $0.displayID == displayID }) else { continue }
+            let resolution = old.currentResolution() ?? old.configuration.nativeResolution
+            let origin = online.origin(of: displayID)
+            let new: any VirtualDisplayHandle
+            do throws(VirtualDisplayError) {
+                new = try await separated(old)
+            } catch .displayDestroyed {
+                break  // returned while it was being made again: the session is ending
+            }
+            guard new !== old else { continue }  // the collision was gone by the time it was checked again
+            Self.activate(resolution, on: new)
+            if let origin {
+                do throws(VirtualDisplayError) {
+                    try arrange([(new.displayID, origin)])
+                } catch {
+                    Log.virtualDisplay.error(
+                        "Moving display \(new.displayID) back failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            replacements.append(DisplayReplacement(old: displayID, new: new.displayID))
+        }
+        return replacements
+    }
+
+    /// The ready display `handle`, or when it shares its unit number with another display, the
+    /// same display made again with one more spacer each time until its number is its own (issue
+    /// #71). Throws `.displayDestroyed` when the display is returned meanwhile.
+    private func separated(
+        _ handle: any VirtualDisplayHandle
+    ) async throws(VirtualDisplayError)
+        -> any VirtualDisplayHandle
+    {
+        var current = handle
+        for spacerCount in 1...Tunables.VirtualDisplay.maximumSpacerCount {
+            guard await collides(current) else { return current }
+            guard let index = handles.firstIndex(where: { $0 === current }) else { throw .displayDestroyed }
+            Log.virtualDisplay.info(
+                "Display \(current.displayID) shares its unit number; making it again with \(spacerCount) spacers")
+            // Destroyed first: the new display takes the same identity, so macOS keeps its settings.
+            handles.remove(at: index)
+            departed.insert(current.displayID)
+            current.destroy()
+            current = try provider.createDisplay(handle.configuration, spacerCount: spacerCount)
+            handles.insert(current, at: index)
+            do throws(VirtualDisplayError) {
+                try await current.waitUntilReady()
+            } catch {
+                guard handles.contains(where: { $0 === current }) else { throw .displayDestroyed }
+                throw error
+            }
+            guard handles.contains(where: { $0 === current }) else { throw .displayDestroyed }
+        }
+        if await collides(current) {
+            Log.virtualDisplay.error("Display \(current.displayID) still shares its unit number with another display")
+            unseparable.insert(current.displayID)
+        }
+        return current
+    }
+
+    /// Whether the display shares its unit number with another online display. The number reaches
+    /// this process a moment after the display is ready; until then nothing is known to collide.
+    private func collides(_ handle: any VirtualDisplayHandle) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + Tunables.VirtualDisplay.readinessTimeout
+        var units = knownUnits()
+        while units[handle.displayID] == nil, clock.now < deadline, handle.isActive {
+            // Cancellation ends the wait like the deadline; the number then stays unknown.
+            try? await Task.sleep(for: Tunables.VirtualDisplay.readinessPollInterval)
+            units = knownUnits()
+        }
+        guard let unit = units[handle.displayID] else {
+            Log.virtualDisplay.error("Display \(handle.displayID) has no unit number yet")
+            return false
+        }
+        Log.virtualDisplay.info(
+            "Display \(handle.displayID) has unit \(unit); \(Self.describe(units), privacy: .public)")
+        return !DisplayUnits.colliding([handle.displayID], units: units).isEmpty
+    }
+
+    private func knownUnits() -> [CGDirectDisplayID: UInt32] {
+        let units = online.unitNumbers()
+        departed.formIntersection(units.keys)
+        return units.filter { !departed.contains($0.key) }
+    }
+
+    private static func describe(_ units: [CGDirectDisplayID: UInt32]) -> String {
+        units.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+    }
+
+    /// The resolution the display had, or the native one when the new display does not offer it.
+    private static func activate(_ resolution: DisplayResolution, on handle: any VirtualDisplayHandle) {
+        do throws(VirtualDisplayError) {
+            try handle.activate(resolution)
+        } catch {
+            Log.virtualDisplay.error("Display \(handle.displayID) has no \(resolution.points); using the native mode")
+            // The native mode is always there; without it the display keeps the default one.
+            try? handle.activate(handle.configuration.nativeResolution)
         }
     }
 
@@ -115,11 +241,14 @@ final class VirtualDisplayLender: DisplayLending {
     static func initialResolution(
         for monitor: MonitorDescription, choice: HiDPIChoice, configuration: VirtualDisplayConfiguration
     ) -> DisplayResolution {
+        if choice == .scaled, let scaled = configuration.scaledHiDPIResolution {
+            return scaled
+        }
         let wantsHiDPI =
             switch choice {
             case .automatic: monitor.scalePercent >= Tunables.Host.hiDPIMinimumScalePercent
             case .always: true
-            case .never: false
+            case .scaled, .never: false
             }
         if wantsHiDPI, let crisp = configuration.crispHiDPIResolution {
             return crisp

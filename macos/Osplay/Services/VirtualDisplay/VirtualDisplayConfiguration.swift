@@ -30,6 +30,8 @@ struct VirtualDisplayIdentity: Hashable, Sendable {
     /// "OSP" packed as an EDID manufacturer ID (three 5-bit letters). Not a registered PNP ID.
     static let osplayVendorID: UInt32 = 0x3E70
     static let osplayProductID: UInt32 = 0x0001
+    /// Spacer displays, which exist only while a display is made (`CGVirtualDisplayProvider`).
+    static let spacerProductID: UInt32 = 0x0002
 
     static func derived(peerID: Data, monitorIndex: Int) -> VirtualDisplayIdentity {
         var bytes = [UInt8](peerID)
@@ -121,6 +123,15 @@ struct VirtualDisplayConfiguration: Hashable, Sendable {
     var crispHiDPIResolution: DisplayResolution? {
         guard isHiDPI, let half = exactHalf else { return nil }
         return DisplayResolution(points: half, pixels: pixelSize, refreshRate: refreshRate)
+    }
+
+    /// HiDPI at three quarters of the monitor: a 1920×1080 monitor looks like 1440×810, rendered at
+    /// 2880×1620 and captured at the monitor's size. Sharper text than one point per pixel on a
+    /// low-density monitor, more space than the crisp mode, at the cost of a larger capture.
+    var scaledHiDPIResolution: DisplayResolution? {
+        guard isHiDPI else { return nil }
+        let points = pixelSize.scaled(by: Tunables.VirtualDisplay.scaledHiDPIFactor)
+        return DisplayResolution(points: points, pixels: points.scaled(by: 2), refreshRate: refreshRate)
     }
 
     /// Half the monitor in whole points, which may be odd: a MacBook panel at "More Space" is

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -52,6 +53,10 @@ public:
     /// How many monitors create_monitors could make now: the free ones and this provider's own.
     /// Never blocks.
     [[nodiscard]] virtual std::size_t available_monitors() const = 0;
+    /// After create_monitors: the GPU of another session's running monitors that the new ones
+    /// joined instead of the requested one (every device renders on one GPU); nullopt when the
+    /// requested GPU was used.
+    [[nodiscard]] virtual std::optional<std::string> joined_gpu() const { return std::nullopt; }
 };
 
 } // namespace osplay::engine

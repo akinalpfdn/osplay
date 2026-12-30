@@ -15,10 +15,22 @@ extension Tunables {
         static let refreshRateRange = 24.0...240.0
         /// "Looks like" sizes offered as fractions of the remote monitor's native pixel size.
         /// macOS adds its own standard sizes on top of these.
-        static let looksLikeScaleFactors: [Double] = [1.0, 0.75, 0.5]
+        static let looksLikeScaleFactors: [Double] = [1.0, scaledHiDPIFactor, 0.5]
+        /// The "sharp text, more space" choice: HiDPI at this fraction of the monitor, rendered at
+        /// twice that and scaled down to the stream, as macOS does for scaled modes on a monitor.
+        static let scaledHiDPIFactor = 0.75
         /// How long to wait for a new display's modes to become visible to the app.
         static let readinessTimeout: Duration = .seconds(3)
         static let readinessPollInterval: Duration = .milliseconds(50)
+        /// A display that got another display's unit number is made again with up to this many
+        /// spacer displays online (issue #71); each one pushes its number up by one.
+        static let maximumSpacerCount = 8
+        static let spacerPixelSize = DisplaySize(width: 640, height: 480)
+        static let spacerSizeMillimeters = CGSize(width: 160, height: 120)
+        static let spacerRefreshRate = 60.0
+        /// After a display is added (Sidecar connecting), the wait before unit numbers are compared,
+        /// so the window server has finished the change.
+        static let unitCheckDelay: Duration = .seconds(1)
     }
 
     enum Encoding {

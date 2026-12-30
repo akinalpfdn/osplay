@@ -82,7 +82,7 @@ std::string describe(const protocol::StreamConfig& stream) {
            std::to_string(stream.bitrate_kbps) + " kbps";
 }
 
-/// Totals are since the stream started; `nacks` only counts on a viewer.
+/// Totals are since the stream started; `nacks` are those sent on a viewer and received on a host.
 std::string describe(const StreamStats& stream, std::uint32_t rtt_us, std::uint64_t nacks) {
     return "Stream " + std::to_string(stream.stream_id) + ": " +
            std::to_string(stream.frames_per_second) + " fps, " +
@@ -122,6 +122,7 @@ struct SessionEngine::HostStream {
     std::uint64_t frames_in_window = 0;
     std::uint64_t bytes_in_window = 0;
     std::uint64_t retransmitted = 0;
+    std::uint64_t nacks_received = 0;
     std::uint64_t keyframe_requests = 0;
     BitrateController bitrate;
     /// Fragments sent and resent since the last receiver report.
@@ -783,6 +784,7 @@ void SessionEngine::handle_nack(const protocol::Nack& nack, TimePoint /*now*/) {
         return;
     }
     HostStream& stream = *it->second;
+    ++stream.nacks_received;
     const media::AccessUnit* unit = stream.cache.find(nack.frame_id);
     if (unit == nullptr) {
         return; // evicted: the viewer will drop the frame and ask for a keyframe
@@ -1504,10 +1506,14 @@ void SessionEngine::publish_stats(TimePoint now) {
                     std::to_string(stats.audio->underruns));
         }
         for (const auto& stream : stats.streams) {
-            const auto viewer = viewer_streams_.find(stream.stream_id);
-            const std::uint64_t nacks = viewer == viewer_streams_.end()
-                                            ? 0
-                                            : viewer->second->reassembler.stats().nacks_sent;
+            std::uint64_t nacks = 0;
+            if (const auto viewer = viewer_streams_.find(stream.stream_id);
+                viewer != viewer_streams_.end()) {
+                nacks = viewer->second->reassembler.stats().nacks_sent;
+            } else if (const auto host = host_streams_.find(stream.stream_id);
+                       host != host_streams_.end()) {
+                nacks = host->second->nacks_received;
+            }
             log(LogLevel::Info, describe(stream, stats.rtt_us, nacks));
         }
     }

@@ -181,6 +181,25 @@ TEST_F(RequestHandlerTest, ResetDisablesMonitorsLeftEnabledBeforeTheServiceStart
         << "also devices beyond the four Osplay uses";
 }
 
+TEST_F(RequestHandlerTest, ResetIfConfiguredLeavesDevicesAloneAfterAClientThatNeverConfigured) {
+    devices.enabled = {true};
+    ASSERT_EQ(handler.handle(simple(Command::Status)).result, ResultCode::Ok);
+
+    handler.reset_if_configured();
+
+    EXPECT_TRUE(devices.changes.empty()) << "a health check must not delay the next client";
+}
+
+TEST_F(RequestHandlerTest, ResetIfConfiguredRemovesTheMonitorsOfAClientThatConfigured) {
+    ASSERT_EQ(handler.handle(configure_request()).result, ResultCode::Ok);
+    ASSERT_EQ(handler.handle(enable(0b1)).result, ResultCode::Ok);
+
+    handler.reset_if_configured();
+
+    EXPECT_EQ(devices.enabled, (std::vector<bool>{false}));
+    EXPECT_FALSE(handler.handle(simple(Command::Status)).status.configured);
+}
+
 TEST_F(RequestHandlerTest, AddedDevicesThatDoNotAppearAreNotAddedAgain) {
     devices.added_devices_appear = false;
     ASSERT_EQ(handler.handle(configure_request(3)).result, ResultCode::Ok);
