@@ -12,8 +12,7 @@ final class SampleBufferPresenter: NSObject, FramePresenting {
     private let target: PresentationTarget
     private let window: NSWindow
     private let content: PresenterView
-    private var cursorShape: CursorShape?
-    private var cursorPosition: CursorPosition?
+    private var cursor = CursorTracker()
     private var idleTimer: Timer?
 
     init(stream: StreamConfiguration, target: PresentationTarget) {
@@ -48,13 +47,16 @@ final class SampleBufferPresenter: NSObject, FramePresenting {
     }
 
     func setCursorShape(_ shape: CursorShape) {
-        cursorShape = shape
-        content.cursorLayer.contents = CursorImage.make(shape)
+        if cursor.receive(shape) {
+            content.cursorLayer.contents = CursorImage.make(shape)
+        }
         layoutCursor()
     }
 
     func moveCursor(_ position: CursorPosition) {
-        cursorPosition = position
+        if cursor.receive(position), let shape = cursor.shape {
+            content.cursorLayer.contents = CursorImage.make(shape)
+        }
         layoutCursor()
     }
 
@@ -72,7 +74,7 @@ final class SampleBufferPresenter: NSObject, FramePresenting {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let shape = cursorShape, let position = cursorPosition, position.isVisible,
+        guard let shape = cursor.shape, let position = cursor.position, position.isVisible,
             position.shapeID == shape.shapeID,
             let frame = CursorGeometry.frame(
                 position: position, shape: shape, streamSize: content.streamSize, bounds: content.bounds)

@@ -199,7 +199,8 @@ core cursor shape/position ─► main actor ─► cursor layer above the video
   layer's renderer with `DisplayImmediately`; nothing waits for the main actor. Full screen is a
   borderless window above the menu bar and Dock of the target display; the local pointer hides
   after 2 s without movement. Separate-cursor streams draw the host's cursor in a layer mapped
-  onto the aspect-fitted video.
+  onto the aspect-fitted video; a new shape replaces the drawn one once a position names it
+  (`Shared/FramePresenting/CursorTracker.swift`, also used on the iPad).
 - **Visibility.** ⌃⌥⌘V (Carbon `RegisterEventHotKey`, no Accessibility permission) hides or shows
   the viewer from anywhere; hidden streams are paused so the host stops sending. The hotkey runs
   on the main run loop, which no frame work touches, so it works even when frames stop.
@@ -554,7 +555,7 @@ core ─► access unit ─► decode thread: MF H.264 decoder (D3D11, NV12) ─
   newest shape and position per stream for a stream that starts later, since the core passes each
   shape only once. The stream thread draws the shape with Direct2D on the kept picture, scaled like
   the picture (`picture_layout.cpp`). A new shape replaces the drawn one once a position names it
-  (`cursor_tracker.cpp`; the Android viewer does the same). When to draw is decided by
+  (`cursor_tracker.cpp`; the Mac, iPad and Android viewers do the same). When to draw is decided by
   `cursor_redraw.cpp`: on a still screen at once; while video plays the next frame draws it,
   because the host sends a position before encoding its frame and a separate present would take
   that frame's refresh. Without a kept picture (the first shape after frames went straight to the
