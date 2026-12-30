@@ -40,7 +40,7 @@ public sealed partial class AppSettings : ObservableObject
 
     /// <summary>When Osplay opens, it views the last computer again as soon as that one shares.</summary>
     [ObservableProperty]
-    private bool _connectsAtLaunch = true;
+    private bool _connectsAtLaunch;
 
     /// <summary>The device id of the last computer viewed; empty when there is none.</summary>
     [ObservableProperty]
@@ -182,5 +182,5 @@ public sealed partial class AppSettings : ObservableObject
         StreamSizePreset StreamSize = StreamSizePreset.Hd1080, string? PcNetworkName = null,
         string? PcNetworkPassword = null, bool PlaysSound = true, bool HasShownPanel = false,
         string? VirtualDisplayGpu = null, uint ConnectModifiers = 0, uint ConnectKey = 0,
-        bool ConnectsAtLaunch = true, string? LastHostId = null, string? LastHostName = null);
+        bool ConnectsAtLaunch = false, string? LastHostId = null, string? LastHostName = null);
 }
