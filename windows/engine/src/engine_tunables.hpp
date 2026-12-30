@@ -45,6 +45,11 @@ inline constexpr unsigned kViewerHotkeyKey = 0x56U;
 inline constexpr std::size_t kViewerQueueLimit = 30;
 /// Decoder errors closer together than this send one keyframe request (the core also limits).
 inline constexpr unsigned long long kViewerKeyframeRequestSpacingMilliseconds = 100;
+/// Viewer: a keyframe asked for to have a picture to draw the host's cursor on is asked for again
+/// after this long without one (above the core's own 250 ms limit, so a repeat is never dropped).
+inline constexpr std::uint64_t kViewerCursorKeyframeRetryMilliseconds = 300;
+/// Viewer: the frame interval used when a stream reports no refresh rate (60 Hz).
+inline constexpr std::uint64_t kViewerFallbackFrameIntervalMicroseconds = 16'667;
 /// Longest wait for the swap chain to accept the next frame.
 inline constexpr unsigned kPresentWaitMilliseconds = 100;
 

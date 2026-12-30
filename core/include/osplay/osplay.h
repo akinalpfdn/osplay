@@ -599,12 +599,17 @@ osplay_result osplay_session_push_access_unit(osplay_session* session,
 
 /*
  * Host: a new cursor image (copied); it is sent now and again after every keyframe, so viewers
- * that join late or lose packets recover it.
+ * that join late or lose packets recover it. One pushed before the streams start is kept for its
+ * stream.
  */
 osplay_result osplay_session_push_cursor_shape(osplay_session* session,
                                                const osplay_cursor_shape* shape);
 
-/* Host: where the cursor is; send at most at the stream's refresh rate. Not retransmitted. */
+/*
+ * Host: where the cursor is; send at most at the stream's refresh rate. Not retransmitted: the
+ * newest position is sent again after every keyframe and a few times after it changed, so a lost
+ * last position still arrives. One pushed before the streams start is kept as well.
+ */
 osplay_result osplay_session_push_cursor_position(osplay_session* session,
                                                   const osplay_cursor_position* position);
 

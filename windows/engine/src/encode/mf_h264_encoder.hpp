@@ -24,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 
 namespace osplay::engine {
 
@@ -32,11 +33,14 @@ public:
     /// Annex B access unit (keyframes start with SPS/PPS) and its sample time in 100 ns units.
     using Output = std::function<void(std::span<const std::uint8_t> annexb, bool keyframe,
                                       std::int64_t sample_time)>;
+    /// Diagnostics: each encoder tried, and the step and HRESULT at which it refused.
+    using Log = std::function<void(DiagnosticLevel level, const std::string& message)>;
 
     /// The first hardware encoder that accepts `device` and the settings. Requires MFStartup on
     /// this thread.
     [[nodiscard]] static win::Expected<std::unique_ptr<MfH264Encoder>, PipelineError>
-    create(ID3D11Device* device, const StreamSettings& settings, const Output& output);
+    create(ID3D11Device* device, const StreamSettings& settings, const Output& output,
+           const Log& log);
 
     ~MfH264Encoder();
     MfH264Encoder(const MfH264Encoder&) = delete;
@@ -66,7 +70,9 @@ private:
     };
 
     MfH264Encoder(Microsoft::WRL::ComPtr<IMFTransform> transform, Output output);
-    bool configure(ID3D11Device* device, const StreamSettings& settings);
+    /// Empty when the encoder accepted the device and the settings, otherwise the step that failed
+    /// and its HRESULT.
+    std::string configure(ID3D11Device* device, const StreamSettings& settings);
     bool feed();
     bool drain_output();
     bool renegotiate_output();

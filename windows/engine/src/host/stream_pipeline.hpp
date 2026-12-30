@@ -52,6 +52,9 @@ struct CaptureStats {
     std::uint32_t slowest_step_ms = 0; ///< longest loop iteration without its wait for a frame
 };
 
+/// How a diagnostic line is logged.
+enum class DiagnosticLevel : std::uint8_t { Info, Warning };
+
 /// Receives the pipeline's output on the pipeline's own thread. Calls must return quickly.
 class PipelineSink {
 public:
@@ -67,6 +70,9 @@ public:
     virtual void on_pipeline_failed(PipelineError error) = 0;
     /// Every few seconds while the pipeline runs.
     virtual void on_capture_stats(const CaptureStats& stats) = 0;
+    /// A line for the diagnostics log, e.g. which GPU captures and why an encoder refused it. Also
+    /// called while the pipeline starts, before `start` returns.
+    virtual void on_diagnostic(DiagnosticLevel /*level*/, const std::string& /*message*/) {}
 };
 
 class StreamPipeline {

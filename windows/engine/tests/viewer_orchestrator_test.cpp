@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -58,8 +59,18 @@ struct StreamRecord {
         const std::scoped_lock lock(mutex);
         return overlay_text;
     }
+    std::optional<osplay::engine::ViewerCursorShape> cursor_shape() const {
+        const std::scoped_lock lock(mutex);
+        return shape;
+    }
+    std::optional<osplay::engine::ViewerCursorPosition> cursor_position() const {
+        const std::scoped_lock lock(mutex);
+        return position;
+    }
     mutable std::mutex mutex;
     std::string overlay_text;
+    std::optional<osplay::engine::ViewerCursorShape> shape;
+    std::optional<osplay::engine::ViewerCursorPosition> position;
 };
 
 class FakeStream final : public ViewerStream {
@@ -79,6 +90,14 @@ public:
     void set_overlay(const std::string& text) override {
         const std::scoped_lock lock(record_->mutex);
         record_->overlay_text = text;
+    }
+    void set_cursor_shape(const osplay::engine::ViewerCursorShape& shape) override {
+        const std::scoped_lock lock(record_->mutex);
+        record_->shape = shape;
+    }
+    void move_cursor(const osplay::engine::ViewerCursorPosition& position) override {
+        const std::scoped_lock lock(record_->mutex);
+        record_->position = position;
     }
     [[nodiscard]] ViewerStreamStats stats() const override {
         return {.frames_presented = static_cast<std::uint64_t>(record_->units.load()),
@@ -145,6 +164,27 @@ osplay_access_unit unit(std::uint8_t stream_id) {
             .capture_time_us = 1,
             .data = static_cast<const std::uint8_t*>(kData),
             .length = sizeof(kData)};
+}
+
+/// A 2×1 cursor with its hotspot on the second pixel.
+struct CursorFixture {
+    std::array<std::uint8_t, 8> bgra{1, 2, 3, 4, 5, 6, 7, 8};
+
+    osplay_cursor_shape shape(std::uint8_t stream_id, std::uint32_t shape_id) const {
+        return {.stream_id = stream_id,
+                .shape_id = shape_id,
+                .width = 2,
+                .height = 1,
+                .hotspot_x = 1,
+                .hotspot_y = 0,
+                .bgra = bgra.data(),
+                .length = bgra.size()};
+    }
+};
+
+osplay_cursor_position cursor_at(std::uint8_t stream_id, std::int32_t x, std::int32_t y) {
+    return {
+        .stream_id = stream_id, .visible = 1, .shape_id = 3, .x = x, .y = y, .capture_time_us = 1};
 }
 
 struct Harness {
@@ -258,6 +298,67 @@ TEST(ViewerOrchestrator, ASessionCloseClosesEveryStream) {
     h.orchestrator.wait_idle();
     EXPECT_FALSE(h.factory.records[0]->alive);
     EXPECT_FALSE(h.factory.records[1]->alive);
+}
+
+TEST(ViewerOrchestrator, TheHostsCursorReachesItsStream) {
+    Harness h;
+    const CursorFixture cursor;
+    h.orchestrator.on_stream_config(stream(0, 0));
+    h.orchestrator.on_stream_config(stream(1, 1));
+    h.orchestrator.wait_idle();
+    ASSERT_EQ(h.factory.records.size(), 2U);
+
+    h.orchestrator.on_cursor_shape(cursor.shape(1, 3));
+    h.orchestrator.on_cursor_position(cursor_at(1, 40, 20));
+
+    const auto shape = h.factory.records[1]->cursor_shape();
+    ASSERT_TRUE(shape.has_value());
+    EXPECT_EQ(shape->shape_id, 3U);
+    EXPECT_EQ(shape->image.hotspot_x, 1);
+    EXPECT_EQ(shape->image.bgra, (std::vector<std::uint8_t>{1, 2, 3, 4, 5, 6, 7, 8}));
+    const auto position = h.factory.records[1]->cursor_position();
+    ASSERT_TRUE(position.has_value());
+    EXPECT_TRUE(position->visible);
+    EXPECT_EQ(position->x, 40);
+    EXPECT_EQ(position->y, 20);
+    EXPECT_FALSE(h.factory.records[0]->cursor_shape().has_value()) << "another stream's cursor";
+}
+
+TEST(ViewerOrchestrator, ACursorThatArrivesBeforeItsStreamIsShownWhenTheStreamStarts) {
+    Harness h;
+    const CursorFixture cursor;
+    h.orchestrator.on_cursor_shape(cursor.shape(0, 3));
+    h.orchestrator.on_cursor_position(cursor_at(0, 5, 6));
+    h.orchestrator.on_stream_config(stream(0, 0));
+    h.orchestrator.wait_idle();
+    ASSERT_EQ(h.factory.records.size(), 1U);
+    ASSERT_TRUE(h.factory.records[0]->cursor_shape().has_value());
+    ASSERT_TRUE(h.factory.records[0]->cursor_position().has_value());
+    EXPECT_EQ(h.factory.records[0]->cursor_position()->x, 5);
+}
+
+TEST(ViewerOrchestrator, ACursorShapeWithAWrongBufferIsIgnored) {
+    Harness h;
+    CursorFixture cursor;
+    h.orchestrator.on_stream_config(stream(0, 0));
+    h.orchestrator.wait_idle();
+    auto shape = cursor.shape(0, 3);
+    shape.length = 4; // half the pixels a 2×1 image needs
+    h.orchestrator.on_cursor_shape(shape);
+    EXPECT_FALSE(h.factory.records[0]->cursor_shape().has_value());
+}
+
+TEST(ViewerOrchestrator, AStoppedStreamForgetsItsCursor) {
+    Harness h;
+    const CursorFixture cursor;
+    h.orchestrator.on_stream_config(stream(0, 0));
+    h.orchestrator.wait_idle();
+    h.orchestrator.on_cursor_shape(cursor.shape(0, 3));
+    h.orchestrator.on_stream_stopped(0);
+    h.orchestrator.on_stream_config(stream(0, 0));
+    h.orchestrator.wait_idle();
+    ASSERT_EQ(h.factory.records.size(), 2U);
+    EXPECT_FALSE(h.factory.records[1]->cursor_shape().has_value());
 }
 
 } // namespace

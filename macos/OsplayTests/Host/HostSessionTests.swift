@@ -23,6 +23,7 @@ struct HostSessionTests {
         let encoders = FakeEncoderFactory()
         let audio = FakeAudioCaptures()
         let budget = DisplayBudget()
+        let additions = AsyncStream.makeStream(of: Void.self)
 
         func session(
             permissions: FakePermissions = FakePermissions(), streamSize: StreamSizePreset = .native
@@ -31,7 +32,8 @@ struct HostSessionTests {
                 core: core, policy: { HostDisplayPolicy(peerID: Data("peer".utf8), streamSize: streamSize) },
                 displays: lender, budget: budget,
                 captures: captures, encoders: encoders,
-                permissions: permissions, audioCaptures: audio)
+                permissions: permissions, audioCaptures: audio,
+                displayAdditions: { [stream = additions.stream] in stream })
         }
     }
 
@@ -266,6 +268,36 @@ struct HostSessionTests {
 
         #expect(await run.value == nil)
         #expect(!harness.lender.isLending)
+    }
+
+    @Test("When a display added later takes a display's unit number, its stream moves to the display made again")
+    func streamMovesToTheDisplayMadeAgain() async throws {
+        let harness = Harness()
+        let session = harness.session()
+        let run = Task { await session.run() }
+        let reported = Task {
+            var streamed: [[CGDirectDisplayID]] = []
+            for await event in session.events {
+                if case .streaming(let displays) = event { streamed.append(displays.map(\.displayID)) }
+            }
+            return streamed
+        }
+        harness.core.emit(.viewerMonitors(monitors))
+        try await eventually {
+            harness.captures.captures.count == 2 && harness.captures.captures.allSatisfy(\.isRunning)
+        }
+
+        harness.lender.pendingReplacements = [DisplayReplacement(old: 201, new: 300)]
+        harness.additions.continuation.yield()
+        try await eventually { harness.captures.captures.count == 3 && harness.captures.captures[2].isRunning }
+
+        #expect(harness.captures.captures[2].configuration.displayID == 300)
+        #expect(!harness.captures.captures[1].isRunning, "the old display's capture stopped")
+        #expect(harness.captures.captures[0].isRunning)
+        #expect(harness.encoders.encoders.count == 3)
+        await session.stop()
+        _ = await run.value
+        #expect(await reported.value == [[200, 201], [200, 300]])
     }
 
     @Test("A stream the viewer stops ends its capture and returns only its display")

@@ -156,6 +156,7 @@ shared C++ core handles discovery, pairing, encryption and the protocol for both
 | Hide or show the displays (on the computer used as a display) | ⌃⌥⌘V | Ctrl+Alt+Shift+V |
 | Swap roles | ⌃⌥⌘S | Ctrl+Alt+Shift+S |
 | Statistics overlay | ⌃⌥⌘I | Ctrl+Alt+Shift+I |
+| Disconnect, or connect to the last computer again (on the computer used as a display) | ⌃⌥⌘C | Ctrl+Alt+Shift+C |
 
 ## FAQ
 

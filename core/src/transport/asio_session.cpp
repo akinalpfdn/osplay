@@ -34,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -64,6 +65,9 @@ constexpr std::size_t kLinkMediaBudget = std::size_t{1024} * 1024;
 constexpr std::uint16_t kLinkMediaPort = 1;
 /// How long a closing pipe stream waits for its threads before leaving one stuck in the pipe.
 constexpr auto kPipeThreadGrace = std::chrono::milliseconds(500);
+/// Viewer: IPv6 addresses are dialled this long after the IPv4 ones (RFC 8305's connection attempt
+/// delay), so a working IPv4 address still wins over an IPv6 link-local one that drops packets.
+constexpr auto kIpv6ConnectDelay = std::chrono::milliseconds(250);
 
 /// A BytePipe run as an asio stream with one operation in flight per direction: a reader thread
 /// and a writer thread block in the pipe and post their completions to the I/O thread. Their state
@@ -263,7 +267,7 @@ public:
           local_(io_),
 #endif
           media_(io_), resolver_(io_), timer_(io_), connect_timer_(io_), attempt_timer_(io_),
-          options_(options),
+          options_(options), observer_(&observer),
           engine_(std::move(config), std::move(identity), random, observer, *this) {
     }
 
@@ -318,75 +322,222 @@ public:
     }
 
     void start_viewer(const std::string& host, std::uint16_t port, Microseconds connect_timeout) {
+        connect_started_ = std::chrono::steady_clock::now();
+        resolving_ = true;
         start_connect_timer(connect_timeout);
         resolver_.async_resolve(
             host, std::to_string(port),
-            [this, connect_timeout](const asio::error_code& error,
-                                    const tcp::resolver::results_type& results) {
+            [this](const asio::error_code& error, const tcp::resolver::results_type& results) {
+                resolving_ = false;
                 if (connect_timed_out_) {
                     return; // already reported
                 }
                 if (error || results.empty()) {
+                    log(session::LogLevel::Warning,
+                        "Could not resolve the host after " + elapsed_ms(connect_started_) + ": " +
+                            (error ? error.message() : std::string("no addresses")));
                     connect_timer_.cancel();
                     engine_.on_transport_closed(Error::NetworkError);
                     return;
                 }
-                order_endpoints(results, connect_timeout);
-                connect_to(0);
+                order_endpoints(results);
+                log(session::LogLevel::Info, "Resolved the host in " +
+                                                 elapsed_ms(connect_started_) + " to " +
+                                                 describe_endpoints(endpoints_));
+                connect_all();
             });
         start_thread();
     }
 
-    /// IPv4 first (prefer_ipv4), each address with its share of the timeout, so one that drops
-    /// connections cannot hold the others back.
-    void order_endpoints(const tcp::resolver::results_type& results, Microseconds connect_timeout) {
+    /// IPv4 first (prefer_ipv4); connect_all dials them in that order.
+    void order_endpoints(const tcp::resolver::results_type& results) {
         endpoints_.clear();
         for (const auto& entry : results) {
             endpoints_.push_back(entry.endpoint());
         }
         prefer_ipv4(endpoints_);
-        attempt_timeout_ = connect_timeout / static_cast<std::int64_t>(endpoints_.size());
     }
 
-    void connect_to(std::size_t index) {
-        if (closed_ || connect_timed_out_) {
+    /// Dials every address at once and uses the first connection: a host with several adapters
+    /// (a virtual switch, a VPN) may resolve to an address this computer cannot reach, and waiting
+    /// for it in turn used up the connect timeout (issue #68). IPv6 starts kIpv6ConnectDelay later,
+    /// or as soon as every IPv4 attempt has failed. The other connections are kept until the host
+    /// answers: its listener takes one connection, not necessarily the one used first, and resets
+    /// the rest (control_failed).
+    void connect_all() {
+        attempts_.clear();
+        attempts_.resize(endpoints_.size());
+        failed_attempts_ = 0;
+        started_attempts_ = 0;
+        connected_attempts_ = 0;
+        ipv4_count_ = static_cast<std::size_t>(std::ranges::count_if(
+            endpoints_, [](const tcp::endpoint& endpoint) { return endpoint.address().is_v4(); }));
+        if (ipv4_count_ == 0 || ipv4_count_ == endpoints_.size()) {
+            start_attempts(0, endpoints_.size());
             return;
         }
-        if (index >= endpoints_.size()) {
+        start_attempts(0, ipv4_count_);
+        attempt_timer_.expires_after(kIpv6ConnectDelay);
+        attempt_timer_.async_wait([this](const asio::error_code& error) {
+            if (!error) {
+                start_ipv6_attempts();
+            }
+        });
+    }
+
+    void start_ipv6_attempts() {
+        if (closed_ || connect_timed_out_ || host_answered() ||
+            started_attempts_ == endpoints_.size()) {
+            return;
+        }
+        attempt_timer_.cancel();
+        start_attempts(ipv4_count_, endpoints_.size());
+    }
+
+    void start_attempts(std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            attempts_[index] = std::make_unique<tcp::socket>(io_);
+            ++started_attempts_;
+            const tcp::endpoint endpoint = endpoints_[index];
+            attempts_[index]->async_connect(endpoint,
+                                            [this, index, endpoint](const asio::error_code& error) {
+                                                on_attempt(index, endpoint, error);
+                                            });
+        }
+    }
+
+    void on_attempt(std::size_t index, const tcp::endpoint& endpoint,
+                    const asio::error_code& error) {
+        if (closed_ || connect_timed_out_ || host_answered()) {
+            return; // already reported, or the host answered on another connection
+        }
+        if (error) {
+            log(session::LogLevel::Warning,
+                "Connection to " + describe_address(endpoint.address()) + " failed after " +
+                    elapsed_ms(connect_started_) + ": " + error.message());
+            attempts_[index].reset();
+            ++failed_attempts_;
+            if (connected_ || pending_attempts() > 0) {
+                return; // the connection in use, or another attempt, carries on
+            }
+            if (started_attempts_ < endpoints_.size()) {
+                start_ipv6_attempts(); // every IPv4 address refused: no reason to wait
+                return;
+            }
             connect_timer_.cancel();
             engine_.on_transport_closed(Error::NetworkError);
             return;
         }
+        log(session::LogLevel::Info, "Connected to " + describe_address(endpoint.address()) +
+                                         " in " + elapsed_ms(connect_started_));
+        ++connected_attempts_;
+        tcp::socket socket = std::move(*attempts_[index]);
+        attempts_[index].reset();
+        if (connected_) {
+            spares_.emplace_back(std::move(socket), endpoint); // in case the host took this one
+            return;
+        }
+        use_control(std::move(socket), endpoint);
+    }
+
+    [[nodiscard]] std::size_t pending_attempts() const {
+        return started_attempts_ - failed_attempts_ - connected_attempts_;
+    }
+
+    /// Viewer over TCP: the host's first bytes arrived, so the connection in use is the one its
+    /// listener took.
+    [[nodiscard]] bool host_answered() const { return connected_ && !awaiting_answer_; }
+
+    /// Makes `socket` the control connection. The first one starts the session; a later one, after
+    /// the one in use failed before the host answered, gets the control frames sent so far again.
+    void use_control(tcp::socket socket, const tcp::endpoint& endpoint) {
+        const bool first = !awaiting_answer_;
+        connected_ = true;
+        awaiting_answer_ = true;
+        connect_timer_.cancel();
+        control_ = std::move(socket);
+        control_endpoint_ = endpoint;
+        ++control_generation_;
+        if (first) {
+            on_control_connected();
+            return;
+        }
+        log(session::LogLevel::Info, "Continuing on " + describe_address(endpoint.address()));
         asio::error_code ignored;
-        control_.close(ignored);
-        attempt_timer_.expires_after(attempt_timeout_);
-        attempt_timer_.async_wait([this](const asio::error_code& error) {
-            if (!error) {
-                asio::error_code closing;
-                control_.close(closing); // aborts this attempt; its handler tries the next address
+        control_.set_option(tcp::no_delay(true), ignored);
+        mark_as_signaling(control_); // best effort: an unmarked socket still works
+        control_queue_.assign(unanswered_.begin(), unanswered_.end());
+        write_offset_ = 0;
+        read_control();
+        write_next();
+    }
+
+    /// The host's first bytes: drops the other connections and opens the media socket for this
+    /// connection's address family. False when that fails and the session ended.
+    bool host_answers() {
+        awaiting_answer_ = false;
+        unanswered_.clear();
+        attempt_timer_.cancel();
+        close_attempts();
+        asio::error_code error;
+        const bool v4 = control_endpoint_.protocol() == tcp::v4();
+        if (!open_udp(v4 ? udp::v4() : udp::v6(), error)) {
+            engine_.on_transport_closed(Error::NetworkError);
+            return false;
+        }
+        receive_datagram();
+        return true;
+    }
+
+    /// The connection in use failed before the host answered: the host's listener may have taken
+    /// another of this viewer's connections and reset this one (measured on macOS). Moves on to a
+    /// connection that is up or still being dialled; ends the session only when none is left.
+    void control_failed(const asio::error_code& error) {
+        if (!control_lost_) {
+            log(session::LogLevel::Warning,
+                "Connection to " + describe_address(control_endpoint_.address()) +
+                    " closed before the host answered: " + error.message());
+            control_lost_ = true;
+            asio::error_code ignored;
+            control_.close(ignored); // a write in flight ends with an error and comes back here
+        }
+        if (writing_) {
+            return; // its buffer stays in use until its handler runs
+        }
+        control_lost_ = false;
+        ++control_generation_; // the dropped connection's read handler ignores itself
+        control_queue_.clear();
+        write_offset_ = 0;
+        if (!spares_.empty()) {
+            auto [socket, endpoint] = std::move(spares_.front());
+            spares_.pop_front();
+            use_control(std::move(socket), endpoint);
+            return;
+        }
+        connected_ = false;
+        if (pending_attempts() > 0 || started_attempts_ < endpoints_.size()) {
+            arm_connect_timer();
+            if (pending_attempts() == 0) {
+                start_ipv6_attempts();
             }
-        });
-        const tcp::endpoint endpoint = endpoints_[index];
-        control_.async_connect(endpoint,
-                               [this, index, endpoint](const asio::error_code& connect_error) {
-                                   attempt_timer_.cancel();
-                                   if (closed_ || connect_timed_out_) {
-                                       return; // already reported
-                                   }
-                                   if (connect_error) {
-                                       connect_to(index + 1);
-                                       return;
-                                   }
-                                   connected_ = true;
-                                   connect_timer_.cancel();
-                                   asio::error_code open_error;
-                                   const bool v4 = endpoint.protocol() == tcp::v4();
-                                   if (!open_udp(v4 ? udp::v4() : udp::v6(), open_error)) {
-                                       engine_.on_transport_closed(Error::NetworkError);
-                                       return;
-                                   }
-                                   on_control_connected();
-                               });
+            return;
+        }
+        engine_.on_transport_closed(error == asio::error::eof ? Error::ConnectionClosed
+                                                              : Error::NetworkError);
+        close();
+    }
+
+    /// Aborts the attempts still waiting and drops the connections kept in case the host took
+    /// them; the attempts' handlers see `closed_`, `connect_timed_out_` or `host_answered()` and
+    /// return.
+    void close_attempts() {
+        for (const auto& attempt : attempts_) {
+            if (attempt) {
+                asio::error_code ignored;
+                attempt->close(ignored);
+            }
+        }
+        spares_.clear();
     }
 
     /// Stream link, viewer: listens on the loopback port, where usbmuxd delivers the host's
@@ -531,6 +682,12 @@ public:
             }
             control_queue_.push_back(std::move(record));
         } else {
+            if (awaiting_answer_) {
+                unanswered_.emplace_back(frame.begin(), frame.end());
+                if (!connected_) {
+                    return; // sent with the rest on the next connection
+                }
+            }
             control_queue_.emplace_back(frame.begin(), frame.end());
         }
         write_next();
@@ -596,6 +753,7 @@ public:
         timer_.cancel();
         connect_timer_.cancel();
         attempt_timer_.cancel();
+        close_attempts();
         resolver_.cancel();
         // Let queued control data (Error, Bye) leave before the FIN; media is no longer wanted.
         drop_queued_media();
@@ -630,20 +788,61 @@ private:
     }
 
     void start_connect_timer(Microseconds connect_timeout) {
-        connect_timer_.expires_after(connect_timeout);
+        connect_deadline_ = std::chrono::steady_clock::now() + connect_timeout;
+        arm_connect_timer();
+    }
+
+    /// Waits until the connect deadline, again after the connection in use failed before the host
+    /// answered and the session waits for another.
+    void arm_connect_timer() {
+        connect_timer_.expires_at(connect_deadline_);
         connect_timer_.async_wait([this](const asio::error_code& error) {
             if (error || closed_ || connected_) {
                 return; // cancelled, or the connection is up
             }
             connect_timed_out_ = true;
+            log_connect_timeout();
             asio::error_code ignored;
             resolver_.cancel();
+            attempt_timer_.cancel();
+            close_attempts();
             control_.close(ignored); // aborts async_connect
 #ifndef _WIN32
             local_.close(ignored);
 #endif
             engine_.on_transport_closed(Error::TimedOut);
         });
+    }
+
+    void log(session::LogLevel level, const std::string& message) {
+        observer_->on_log(level, message);
+    }
+
+    static std::string elapsed_ms(std::chrono::steady_clock::time_point since) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - since)
+                                  .count()) +
+               " ms";
+    }
+
+    /// Which step the connect timeout caught: issue #68's viewer only ever logged TIMED_OUT.
+    void log_connect_timeout() {
+        std::string message = "No connection to the host in " + elapsed_ms(connect_started_);
+        if (resolving_) {
+            message += ": the host name was still resolving";
+        } else {
+            std::string waiting;
+            for (std::size_t index = 0; index < attempts_.size(); ++index) {
+                if (attempts_[index]) {
+                    waiting += (waiting.empty() ? "" : ", ") +
+                               describe_address(endpoints_[index].address());
+                }
+            }
+            if (!waiting.empty()) {
+                message += ": no answer from " + waiting;
+            }
+        }
+        log(session::LogLevel::Warning, message);
     }
 
     void read_usbmux_header() {
@@ -780,8 +979,8 @@ private:
         read_control();
         if (link_) {
             link_up_ = true;
-        } else {
-            receive_datagram();
+        } else if (!awaiting_answer_) {
+            receive_datagram(); // a viewer over TCP opens its media socket when the host answers
         }
         engine_.on_connected(now());
     }
@@ -799,21 +998,32 @@ private:
 
     void read_control() {
         with_link_stream([this](auto& socket) {
-            socket.async_read_some(asio::buffer(read_buffer_), [this](const asio::error_code& error,
-                                                                      std::size_t size) {
-                if (error) {
-                    read_failed(error);
-                    return;
-                }
-                if (link_) {
-                    read_link_records(std::span(read_buffer_).first(size));
-                } else {
-                    engine_.on_control_bytes(std::span(read_buffer_).first(size), now());
-                }
-                if (!closed_) {
-                    read_control();
-                }
-            });
+            socket.async_read_some(
+                asio::buffer(read_buffer_), [this, generation = control_generation_](
+                                                const asio::error_code& error, std::size_t size) {
+                    if (generation != control_generation_) {
+                        return; // a connection given up before the host answered
+                    }
+                    if (error) {
+                        if (awaiting_answer_ && !closed_) {
+                            control_failed(error);
+                            return;
+                        }
+                        read_failed(error);
+                        return;
+                    }
+                    if (awaiting_answer_ && !host_answers()) {
+                        return;
+                    }
+                    if (link_) {
+                        read_link_records(std::span(read_buffer_).first(size));
+                    } else {
+                        engine_.on_control_bytes(std::span(read_buffer_).first(size), now());
+                    }
+                    if (!closed_) {
+                        read_control();
+                    }
+                });
         });
     }
 
@@ -888,6 +1098,10 @@ private:
                 asio::buffer(front.data() + write_offset_, front.size() - write_offset_),
                 [this](const asio::error_code& error, std::size_t size) {
                     writing_ = false;
+                    if ((error || control_lost_) && awaiting_answer_ && !closed_) {
+                        control_failed(error); // a write that ended well on a lost one included
+                        return;
+                    }
                     if (error) {
                         control_queue_.clear();
                         drop_queued_media();
@@ -964,9 +1178,27 @@ private:
     tcp::resolver resolver_;
     asio::steady_timer timer_;
     asio::steady_timer connect_timer_;     // viewer: until the TCP connection is up
-    asio::steady_timer attempt_timer_;     // viewer: one address's share of the connect timeout
+    asio::steady_timer attempt_timer_;     // viewer: until the IPv6 addresses are dialled
     std::vector<tcp::endpoint> endpoints_; // viewer: the host's addresses, IPv4 first
-    Microseconds attempt_timeout_{};
+    // Viewer, connecting (I/O thread only): one socket per address dialled, null before it is
+    // dialled and once it failed or connected; the first connection moves into `control_`, later
+    // ones into `spares_` until the host answers.
+    std::vector<std::unique_ptr<tcp::socket>> attempts_;
+    std::deque<std::pair<tcp::socket, tcp::endpoint>> spares_;
+    std::size_t ipv4_count_ = 0;
+    std::size_t started_attempts_ = 0;
+    std::size_t failed_attempts_ = 0;
+    std::size_t connected_attempts_ = 0;
+    std::chrono::steady_clock::time_point connect_deadline_;
+    // Viewer over TCP, from its first connection until the host's first bytes (I/O thread only):
+    // the control frames sent meanwhile, said again on another connection if this one fails.
+    bool awaiting_answer_ = false;
+    std::vector<std::vector<std::uint8_t>> unanswered_;
+    tcp::endpoint control_endpoint_;
+    std::uint64_t control_generation_ = 0; // a dropped connection's read handler ignores itself
+    bool control_lost_ = false;            // closed, waiting for the write in flight to end
+    std::chrono::steady_clock::time_point connect_started_; // for the log
+    bool resolving_ = false;
     bool connected_ = false;         // I/O thread only
     bool connect_timed_out_ = false; // I/O thread only
     std::array<std::uint8_t, kReadBufferBytes> read_buffer_{};
@@ -991,6 +1223,7 @@ private:
     std::uint16_t media_port_ = 0;
     Microseconds tick_interval_{2'000};
     TransportOptions options_;
+    session::SessionObserver* observer_; // never null; outlives the session
     session::SessionEngine engine_;
     std::promise<void> finished_;
     std::atomic<std::thread::id> io_thread_id_;
@@ -1202,13 +1435,14 @@ void AsioSession::push_cursor_shape(const media::CursorShape& shape) {
     impl_->post([impl = impl_.get(), shape, bytes] {
         media::CursorShape copy = shape;
         copy.bgra = *bytes;
-        // Fails only before streaming starts; the next keyframe brings the current shape anyway.
+        // Fails only for a stream that does not exist or a closed session; nothing to keep then.
         static_cast<void>(impl->engine().push_cursor_shape(copy, Impl::now()));
     });
 }
 
 void AsioSession::push_cursor_position(const protocol::CursorPosition& position) {
     impl_->post([impl = impl_.get(), position] {
+        // Fails only for a stream that does not exist or a closed session.
         static_cast<void>(impl->engine().push_cursor_position(position, Impl::now()));
     });
 }

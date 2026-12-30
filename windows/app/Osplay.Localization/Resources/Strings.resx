@@ -363,6 +363,24 @@
   <data name="SettingsSwapHotkeyDetail" xml:space="preserve">
     <value>Works in any app while connected: the computer used as a display starts extending the other one, without pairing again. A new shortcut applies from the next connection.</value>
   </data>
+  <data name="ConnectHint" xml:space="preserve">
+    <value>{0} disconnects from the computer you view, or connects to the last one again.</value>
+  </data>
+  <data name="ConnectHotkeyTaken" xml:space="preserve">
+    <value>{0} is used by another program; choose another connect shortcut in Settings.</value>
+  </data>
+  <data name="SettingsConnectHotkey" xml:space="preserve">
+    <value>Connect and disconnect</value>
+  </data>
+  <data name="SettingsConnectHotkeyDetail" xml:space="preserve">
+    <value>Works in any app while Osplay is open: while you view a computer it disconnects, otherwise it connects to the last one again.</value>
+  </data>
+  <data name="SettingsConnectsAtLaunch" xml:space="preserve">
+    <value>Connect when Osplay opens</value>
+  </data>
+  <data name="SettingsConnectsAtLaunchDetail" xml:space="preserve">
+    <value>Shows the last computer again as soon as it is found on the network.</value>
+  </data>
   <data name="HotkeyDuplicate" xml:space="preserve">
     <value>{0} is already Osplay's other shortcut.</value>
   </data>
@@ -479,5 +497,20 @@
   </data>
   <data name="PcNetworkQrName" xml:space="preserve">
     <value>QR code to join the network</value>
+  </data>
+  <data name="SettingsGpuTitle" xml:space="preserve">
+    <value>Virtual display GPU</value>
+  </data>
+  <data name="SettingsGpuAutomatic" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="SettingsGpuNoEncoder" xml:space="preserve">
+    <value>{0} (no H.264 encoder)</value>
+  </data>
+  <data name="SettingsGpuMissing" xml:space="preserve">
+    <value>{0} (not found)</value>
+  </data>
+  <data name="SettingsGpuHint" xml:space="preserve">
+    <value>The GPU that draws and encodes the displays this PC extends onto. If sharing ends with “No hardware video encoder is available”, choose a GPU with an H.264 encoder. Applies to the next connection.</value>
   </data>
 </root>

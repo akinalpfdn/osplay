@@ -59,7 +59,10 @@ final class SettingsViewModel {
 
     /// Takes the new combination when no other app owns it; it applies from the next connection.
     func record(_ hotkey: Hotkey) {
-        take(hotkey, current: settings.viewerHotkey, others: [settings.swapHotkey, settings.statsHotkey]) {
+        take(
+            hotkey, current: settings.viewerHotkey,
+            others: [settings.swapHotkey, settings.statsHotkey, settings.connectHotkey]
+        ) {
             settings.viewerHotkey = $0
         }
     }
@@ -70,13 +73,19 @@ final class SettingsViewModel {
     }
 
     func recordSwapHotkey(_ hotkey: Hotkey) {
-        take(hotkey, current: settings.swapHotkey, others: [settings.viewerHotkey, settings.statsHotkey]) {
+        take(
+            hotkey, current: settings.swapHotkey,
+            others: [settings.viewerHotkey, settings.statsHotkey, settings.connectHotkey]
+        ) {
             settings.swapHotkey = $0
         }
     }
 
     func recordStatsHotkey(_ hotkey: Hotkey) {
-        take(hotkey, current: settings.statsHotkey, others: [settings.viewerHotkey, settings.swapHotkey]) {
+        take(
+            hotkey, current: settings.statsHotkey,
+            others: [settings.viewerHotkey, settings.swapHotkey, settings.connectHotkey]
+        ) {
             settings.statsHotkey = $0
         }
     }
@@ -88,6 +97,24 @@ final class SettingsViewModel {
 
     func resetSwapHotkey() {
         settings.swapHotkey = Tunables.Viewer.swapHotkey
+        message = nil
+    }
+
+    /// The connect shortcut applies at once: it works whether or not this Mac is connected.
+    func recordConnectHotkey(_ hotkey: Hotkey) {
+        take(
+            hotkey, current: settings.connectHotkey,
+            others: [settings.viewerHotkey, settings.swapHotkey, settings.statsHotkey]
+        ) {
+            settings.connectHotkey = $0
+            connection.registerConnectHotkey()
+        }
+    }
+
+    func resetConnectHotkey() {
+        guard settings.connectHotkey != Tunables.Viewer.connectHotkey else { return }
+        settings.connectHotkey = Tunables.Viewer.connectHotkey
+        connection.registerConnectHotkey()
         message = nil
     }
 
@@ -161,6 +188,7 @@ final class SettingsViewModel {
                     ("Quality", settings.qualityPreset.rawValue),
                     ("Stream size", settings.streamSize.rawValue),
                     ("Stats overlay", String(settings.showsStatsOverlay)),
+                    ("Connect at launch", String(settings.connectsAtLaunch)),
                     ("Launch at login", String(launchesAtLogin)),
                     ("Paired devices", String(connection.peers.count)),
                     ("Screen Recording", String(connection.hasScreenRecordingAccess)),

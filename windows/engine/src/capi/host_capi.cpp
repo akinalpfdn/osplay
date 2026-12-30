@@ -4,8 +4,10 @@
 #include "../display/gdi_display_mode_applier.hpp"
 #include "../display/pipe_helper_channel.hpp"
 #include "../display/virtual_display_hub.hpp"
+#include "../encode/gpu_encoders.hpp"
 #include "../engine_tunables.hpp"
 #include "../host/host_orchestrator.hpp"
+#include "../media/media_thread_scope.hpp"
 #include "../usb/winusb_pipe.hpp"
 #include "android_watcher.hpp"
 #include "engine_results.hpp"
@@ -15,7 +17,9 @@
 #include <osplay/engine.h>
 #include <osplay/osplay.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -184,6 +188,18 @@ public:
             stream_id, stats.desktop_width, stats.desktop_height, stats.images, stats.encoded,
             stats.access_lost, stats.reconnects, stats.slowest_step_ms);
         callbacks_.on_log(callbacks_.context, OSPLAY_LOG_INFO, message.c_str());
+    }
+
+    void on_diagnostic(std::uint8_t stream_id, osplay::engine::DiagnosticLevel level,
+                       const std::string& message) override {
+        if (callbacks_.on_log == nullptr) {
+            return;
+        }
+        const std::string line = std::format("Capture {}: {}", stream_id, message);
+        callbacks_.on_log(callbacks_.context,
+                          level == osplay::engine::DiagnosticLevel::Warning ? OSPLAY_LOG_WARNING
+                                                                            : OSPLAY_LOG_INFO,
+                          line.c_str());
     }
 
 private:
@@ -406,7 +422,8 @@ osplay_engine_result start_host(const osplay_engine_host_config* config,
             config->millibits_per_pixel == 0 ? osplay::engine::kBitsPerPixel
                                              : config->millibits_per_pixel / 1000.0,
             osplay::engine::StreamBox{.width = config->max_stream_width,
-                                      .height = config->max_stream_height});
+                                      .height = config->max_stream_height},
+            config->gpu_name_utf8 == nullptr ? std::string{} : std::string{config->gpu_name_utf8});
 
         if (prepare) {
             prepare(*host);
@@ -523,6 +540,30 @@ osplay_engine_result osplay_engine_usb_watcher_start(const osplay_usb_callbacks*
 
 void osplay_engine_usb_watcher_destroy(osplay_usb_watcher* watcher) {
     osplay_usb_watcher_destroy(watcher);
+}
+
+osplay_engine_result osplay_engine_list_gpus(osplay_engine_gpu* out_gpus, size_t capacity,
+                                             size_t* out_count) {
+    return guarded([&] {
+        if (out_gpus == nullptr || out_count == nullptr) {
+            return OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
+        }
+        // The caller's thread may already have COM in another mode; the listing works either way.
+        const osplay::engine::MediaThreadScope scope;
+        const auto gpus = osplay::engine::list_gpus();
+        const std::span out(out_gpus, capacity);
+        const std::size_t count = std::min(gpus.size(), capacity);
+        for (std::size_t i = 0; i < count; ++i) {
+            osplay_engine_gpu& target = out[i];
+            target = osplay_engine_gpu{};
+            // The NUL always fits: at most OSPLAY_ENGINE_GPU_NAME_SIZE - 1 bytes are copied.
+            std::memcpy(static_cast<char*>(target.name_utf8), gpus[i].name.data(),
+                        std::min(gpus[i].name.size(), sizeof(target.name_utf8) - 1));
+            target.has_h264_encoder = gpus[i].has_h264_encoder ? 1 : 0;
+        }
+        *out_count = count;
+        return OSPLAY_ENGINE_OK;
+    });
 }
 
 osplay_engine_result osplay_engine_host_control_port(osplay_engine_host* host, uint16_t* out_port) {

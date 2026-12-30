@@ -33,10 +33,12 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -102,7 +104,15 @@ public:
     void on_cursor_shape(const osplay::media::CursorShape& /*shape*/) override {}
     void on_cursor_position(const protocol::CursorPosition& /*position*/) override {}
     void on_stats(const session::SessionStats& /*stats*/) override {}
-    void on_log(session::LogLevel /*level*/, std::string_view /*message*/) override {}
+    void on_log(session::LogLevel /*level*/, std::string_view message) override {
+        update([&] { logs_.emplace_back(message); });
+    }
+    /// Whether a log line so far contains `text`.
+    bool logged(std::string_view text) {
+        const std::scoped_lock lock(mutex_);
+        return std::ranges::any_of(
+            logs_, [&](const std::string& line) { return line.find(text) != std::string::npos; });
+    }
 
     bool wait_for_state(SessionState state, std::chrono::milliseconds timeout) {
         std::unique_lock lock(mutex_);
@@ -154,6 +164,7 @@ private:
     std::optional<Error> reason_;
     std::vector<protocol::Monitor> monitors_;
     std::vector<std::uint32_t> frames_;
+    std::vector<std::string> logs_;
     bool intact_ = true;
     bool audio_configured_ = false;
     std::atomic<int> keyframe_requests_{0};
@@ -166,9 +177,8 @@ private:
 /// announce the relay's UDP port; pointed at the host's ports by start().
 class Relay {
 public:
-    Relay()
-        : work_(asio::make_work_guard(io_)),
-          acceptor_(io_, tcp::endpoint(asio::ip::address_v4::loopback(), 0)), viewer_side_(io_),
+    explicit Relay(const tcp::endpoint& listen = tcp::endpoint(asio::ip::address_v4::loopback(), 0))
+        : work_(asio::make_work_guard(io_)), acceptor_(io_, listen), viewer_side_(io_),
           host_side_(io_), udp_down_(io_, udp::endpoint(asio::ip::address_v4::loopback(), 0)),
           udp_up_(io_, udp::endpoint(asio::ip::address_v4::loopback(), 0)) {}
 
@@ -205,6 +215,11 @@ public:
             asio::error_code connect_error;
             if (!error) {
                 host_side_.connect(host_tcp_, connect_error);
+                {
+                    const std::scoped_lock lock(capture_mutex_);
+                    viewer_accepted_ = true;
+                }
+                accepted_.notify_all();
             }
             if (!error && !connect_error) {
                 pump(to_host_);
@@ -235,6 +250,11 @@ public:
     Capture capture() {
         const std::scoped_lock lock(capture_mutex_);
         return capture_;
+    }
+
+    bool wait_for_viewer(std::chrono::milliseconds timeout) {
+        std::unique_lock lock(capture_mutex_);
+        return accepted_.wait_for(lock, timeout, [this] { return viewer_accepted_; });
     }
 
 private:
@@ -318,6 +338,8 @@ private:
     tcp::socket host_side_;
     udp::socket udp_down_; // faces the viewer; its port is what the host announces
     udp::socket udp_up_;   // faces the host
+    std::condition_variable accepted_;
+    bool viewer_accepted_ = false; // guarded by capture_mutex_
     tcp::endpoint host_tcp_;
     udp::endpoint host_udp_;
     std::optional<udp::endpoint> viewer_udp_;
@@ -326,6 +348,109 @@ private:
     bool outage_ = false;
     std::mutex capture_mutex_;
     Capture capture_;
+    std::thread thread_;
+};
+
+// --- An address whose connection the host did not take
+// ---------------------------------------------------------
+
+/// Accepts one connection on 127.0.0.1, keeps what arrives and resets the connection on request:
+/// what a viewer sees on one of the host's addresses when the host's listener took the
+/// connection from another address first and closed (measured on macOS: the connection is
+/// established, then reset when the listener closes).
+class ResettingListener {
+public:
+    explicit ResettingListener(std::uint16_t port)
+        : work_(asio::make_work_guard(io_)), acceptor_(io_), socket_(io_) {
+        const tcp::endpoint endpoint(asio::ip::address_v4::loopback(), port);
+        asio::error_code error;
+        acceptor_.open(endpoint.protocol(), error);
+        if (!error) {
+            acceptor_.bind(endpoint, error);
+        }
+        if (!error) {
+            acceptor_.listen(asio::socket_base::max_listen_connections, error);
+        }
+        if (error) {
+            return;
+        }
+        bound_ = true;
+        acceptor_.async_accept(socket_, [this](const asio::error_code& accept_error) {
+            if (!accept_error) {
+                read();
+            }
+        });
+        thread_ = std::thread([this] { io_.run(); });
+    }
+
+    ResettingListener(const ResettingListener&) = delete;
+    ResettingListener& operator=(const ResettingListener&) = delete;
+    ResettingListener(ResettingListener&&) = delete;
+    ResettingListener& operator=(ResettingListener&&) = delete;
+
+    ~ResettingListener() {
+        asio::post(io_, [this] {
+            asio::error_code ignored;
+            acceptor_.close(ignored);
+            socket_.close(ignored);
+        });
+        work_.reset();
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
+    [[nodiscard]] bool bound() const { return bound_; }
+
+    bool wait_for_bytes(std::chrono::milliseconds timeout) {
+        std::unique_lock lock(mutex_);
+        return changed_.wait_for(lock, timeout, [this] { return !received_.empty(); });
+    }
+
+    std::vector<std::uint8_t> received() {
+        const std::scoped_lock lock(mutex_);
+        return received_;
+    }
+
+    /// Resets the connection (RST, not FIN) and stops listening.
+    void reset() {
+        std::promise<void> done;
+        asio::post(io_, [this, &done] {
+            asio::error_code ignored;
+            socket_.set_option(asio::socket_base::linger(true, 0), ignored);
+            socket_.close(ignored);
+            acceptor_.close(ignored);
+            done.set_value();
+        });
+        done.get_future().wait();
+    }
+
+private:
+    void read() {
+        socket_.async_read_some(
+            asio::buffer(buffer_), [this](const asio::error_code& error, std::size_t size) {
+                if (error) {
+                    return;
+                }
+                {
+                    const std::scoped_lock lock(mutex_);
+                    received_.insert(received_.end(), buffer_.begin(),
+                                     buffer_.begin() + static_cast<std::ptrdiff_t>(size));
+                }
+                changed_.notify_all();
+                read();
+            });
+    }
+
+    asio::io_context io_;
+    asio::executor_work_guard<asio::io_context::executor_type> work_;
+    tcp::acceptor acceptor_;
+    tcp::socket socket_;
+    bool bound_ = false;
+    std::array<std::uint8_t, 4096> buffer_{};
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<std::uint8_t> received_;
     std::thread thread_;
 };
 
@@ -841,6 +966,158 @@ TEST(RealSessionsConnect, AHostThatNeverAnswersEndsTheViewerInsteadOfHangingIt) 
     EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(3)));
     const auto reason = observer.close_reason();
     EXPECT_TRUE(reason == Error::TimedOut || reason == Error::NetworkError);
+    EXPECT_TRUE(observer.logged("No connection to the host in") ||
+                observer.logged("Connection to IPv4 private (10/8) failed"));
+}
+
+TEST(RealSessionsConnect, ARefusedConnectionLogsTheAddressKindAndTheReason) {
+    std::uint16_t port = 0;
+    {
+        asio::io_context io;
+        asio::ip::tcp::acceptor unused(io, {asio::ip::address_v4::loopback(), 0});
+        port = unused.local_endpoint().port();
+    } // closed: nothing listens on the port any more
+    auto viewer_config = config(protocol::Role::Viewer);
+    osplay::test::SeededRandom random{6};
+    SyncObserver observer;
+    auto viewer = osplay::transport::AsioSession::create_viewer(
+        std::move(viewer_config), osplay::test::key_pair(random), random, observer, "127.0.0.1",
+        port);
+    ASSERT_TRUE(viewer.has_value());
+
+    EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(3)));
+    EXPECT_TRUE(observer.logged("Resolved the host in"));
+    EXPECT_TRUE(observer.logged("1 address: IPv4 loopback"));
+    EXPECT_TRUE(observer.logged("Connection to IPv4 loopback failed after"));
+}
+
+TEST_F(RealSessions, AViewerDialsEveryAddressOfTheHostAndUsesTheOneThatAnswers) {
+    // "localhost" resolves to 127.0.0.1 and ::1; the host's dual-stack listener answers on both.
+    asio::io_context io;
+    asio::ip::tcp::resolver resolver(io);
+    asio::error_code error;
+    const auto addresses = resolver.resolve("localhost", "1", error);
+    if (error || addresses.size() < 2) {
+        GTEST_SKIP() << "localhost resolves to a single address here";
+    }
+    auto host_session = osplay::transport::AsioSession::create_host(
+        config(protocol::Role::Host), osplay::test::key_pair(host_random), host_random,
+        host_observer, {});
+    ASSERT_TRUE(host_session.has_value());
+    host = std::move(host_session.value());
+    auto viewer_session = osplay::transport::AsioSession::create_viewer(
+        config(protocol::Role::Viewer), osplay::test::key_pair(viewer_random), viewer_random,
+        viewer_observer, "localhost", host->control_port());
+    ASSERT_TRUE(viewer_session.has_value());
+    viewer = std::move(viewer_session.value());
+
+    EXPECT_TRUE(host_observer.wait_for_monitors(seconds(5))); // the viewer got through
+    EXPECT_TRUE(viewer_observer.logged("Connected to IPv4 loopback in"));
+}
+
+/// The host behind "localhost": a relay on [::1] to the real host, and on 127.0.0.1 an address
+/// whose connection the host did not take. Skips where localhost is not both.
+class RealSessionsRace : public ::testing::Test {
+protected:
+    void SetUp() override {
+        asio::io_context io;
+        asio::ip::tcp::resolver resolver(io);
+        asio::error_code error;
+        const auto addresses = resolver.resolve("localhost", "1", error);
+        const bool both = !error && std::ranges::any_of(addresses, [](const auto& entry) {
+            return entry.endpoint().address().is_v4();
+        }) && std::ranges::any_of(addresses, [](const auto& entry) {
+            return entry.endpoint().address().is_v6();
+        });
+        if (!both) {
+            GTEST_SKIP() << "localhost is not both 127.0.0.1 and ::1 here";
+        }
+        auto host_session = osplay::transport::AsioSession::create_host(
+            config(protocol::Role::Host), osplay::test::key_pair(host_random), host_random,
+            host_observer, {});
+        ASSERT_TRUE(host_session.has_value());
+        host = std::move(host_session.value());
+        relay = std::make_unique<Relay>(tcp::endpoint(asio::ip::address_v6::loopback(), 0));
+        relay->start(host->control_port(), host->media_port());
+        resetting = std::make_unique<ResettingListener>(relay->tcp_port());
+        if (!resetting->bound()) {
+            GTEST_SKIP() << "127.0.0.1 is taken on the relay's port";
+        }
+    }
+
+    void connect_viewer() {
+        auto viewer_session = osplay::transport::AsioSession::create_viewer(
+            config(protocol::Role::Viewer), osplay::test::key_pair(viewer_random), viewer_random,
+            viewer_observer, "localhost", relay->tcp_port());
+        ASSERT_TRUE(viewer_session.has_value());
+        viewer = std::move(viewer_session.value());
+    }
+
+    void TearDown() override {
+        viewer.reset();
+        host.reset();
+        resetting.reset();
+        relay.reset();
+    }
+
+    osplay::test::SeededRandom host_random{21};
+    osplay::test::SeededRandom viewer_random{22};
+    SyncObserver host_observer;
+    SyncObserver viewer_observer;
+    std::unique_ptr<osplay::transport::AsioSession> host;
+    std::unique_ptr<osplay::transport::AsioSession> viewer;
+    std::unique_ptr<Relay> relay;
+    std::unique_ptr<ResettingListener> resetting;
+};
+
+TEST_F(RealSessionsRace, AViewerMovesToItsOtherConnectionWhenTheHostTookThatOne) {
+    // Both addresses connect; the viewer said Hello on 127.0.0.1, but the host took ::1.
+    connect_viewer();
+    ASSERT_TRUE(resetting->wait_for_bytes(seconds(3))) << "the viewer said Hello on 127.0.0.1";
+    ASSERT_TRUE(relay->wait_for_viewer(seconds(3))) << "::1 is dialled while no host answered";
+    resetting->reset();
+
+    EXPECT_TRUE(host_observer.wait_for_monitors(seconds(5))) << "the handshake went through ::1";
+    EXPECT_TRUE(viewer_observer.logged("closed before the host answered"));
+    EXPECT_TRUE(viewer_observer.logged("Continuing on IPv6 loopback"));
+    const auto said = resetting->received();
+    const auto relayed = relay->capture().viewer_to_host;
+    ASSERT_GE(relayed.size(), said.size());
+    EXPECT_TRUE(std::equal(said.begin(), said.end(), relayed.begin()))
+        << "the Hello is said again on the other connection";
+}
+
+TEST_F(RealSessionsRace, AViewerWhoseOnlyConnectionIsResetDialsTheNextAddress) {
+    // 127.0.0.1 is reset before ::1 is due: the viewer dials ::1 at once instead of giving up.
+    connect_viewer();
+    ASSERT_TRUE(resetting->wait_for_bytes(seconds(3)));
+    resetting->reset();
+
+    EXPECT_TRUE(host_observer.wait_for_monitors(seconds(5)));
+    EXPECT_TRUE(viewer_observer.logged("closed before the host answered"));
+    EXPECT_TRUE(viewer_observer.logged("Continuing on IPv6 loopback"));
+}
+
+TEST(RealSessionsConnect, AViewerWhoseOnlyAddressIsResetEndsAtOnce) {
+    std::uint16_t port = 0;
+    {
+        asio::io_context io;
+        asio::ip::tcp::acceptor unused(io, {asio::ip::address_v4::loopback(), 0});
+        port = unused.local_endpoint().port();
+    }
+    ResettingListener resetting(port);
+    ASSERT_TRUE(resetting.bound());
+    osplay::test::SeededRandom random{23};
+    SyncObserver observer;
+    auto viewer = osplay::transport::AsioSession::create_viewer(
+        config(protocol::Role::Viewer), osplay::test::key_pair(random), random, observer,
+        "127.0.0.1", port);
+    ASSERT_TRUE(viewer.has_value());
+    ASSERT_TRUE(resetting.wait_for_bytes(seconds(3)));
+    resetting.reset();
+
+    EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(2)));
+    EXPECT_EQ(observer.close_reason(), Error::NetworkError);
 }
 
 TEST_F(RealSessions, StreamsFramesEndToEndOverLoopback) {
@@ -1075,6 +1352,32 @@ TEST(RealSessionsConnect, AUsbHostEndsWhenUsbmuxdIsMissing) {
     ASSERT_TRUE(host.has_value());
     EXPECT_TRUE(observer.wait_for_state(SessionState::Closed, seconds(3)));
     EXPECT_EQ(observer.close_reason(), Error::NetworkError);
+}
+
+TEST(EndpointOrder, DescribesTheKindOfEachAddressWithoutTheAddress) {
+    using asio::ip::make_address;
+    using osplay::transport::describe_address;
+    EXPECT_EQ(describe_address(make_address("192.168.1.10")), "IPv4 private (192.168/16)");
+    EXPECT_EQ(describe_address(make_address("172.22.80.1")), "IPv4 private (172.16/12)");
+    EXPECT_EQ(describe_address(make_address("10.0.0.1")), "IPv4 private (10/8)");
+    EXPECT_EQ(describe_address(make_address("169.254.3.4")), "IPv4 link-local");
+    EXPECT_EQ(describe_address(make_address("100.101.102.103")), "IPv4 shared (100.64/10)");
+    EXPECT_EQ(describe_address(make_address("127.0.0.1")), "IPv4 loopback");
+    EXPECT_EQ(describe_address(make_address("8.8.8.8")), "IPv4 public");
+    EXPECT_EQ(describe_address(make_address("172.32.0.1")), "IPv4 public");
+    EXPECT_EQ(describe_address(make_address("fe80::643b:f89b:2fc3:de5c")), "IPv6 link-local");
+    EXPECT_EQ(describe_address(make_address("fd12:3456::1")), "IPv6 unique local");
+    EXPECT_EQ(describe_address(make_address("2001:db8::1")), "IPv6 global");
+    EXPECT_EQ(describe_address(make_address("::1")), "IPv6 loopback");
+    EXPECT_EQ(describe_address(make_address("::ffff:192.168.1.10")), "IPv4 private (192.168/16)");
+}
+
+TEST(EndpointOrder, ListsTheAddressKindsInTheOrderTheyAreTried) {
+    using asio::ip::make_address;
+    const std::vector<asio::ip::tcp::endpoint> endpoints{{make_address("192.168.1.10"), 4000},
+                                                         {make_address("fe80::1"), 4000}};
+    EXPECT_EQ(osplay::transport::describe_endpoints(endpoints),
+              "port 4000, 2 addresses: IPv4 private (192.168/16), IPv6 link-local");
 }
 
 TEST(EndpointOrder, TriesIPv4BeforeIPv6AndKeepsTheResolversOrderWithinEach) {

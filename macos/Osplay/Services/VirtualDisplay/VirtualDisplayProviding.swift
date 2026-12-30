@@ -9,12 +9,24 @@ import CoreGraphics
 protocol VirtualDisplayProviding: AnyObject {
     var displays: [any VirtualDisplayHandle] { get }
 
+    /// Makes the display while `spacerCount` short-lived spacer displays are online, which gives
+    /// it a unit number that many higher (see `DisplayUnits`); they go before this returns.
     func createDisplay(
-        _ configuration: VirtualDisplayConfiguration
+        _ configuration: VirtualDisplayConfiguration, spacerCount: Int
     ) throws(VirtualDisplayError)
         -> any VirtualDisplayHandle
 
     func destroyAll()
+}
+
+extension VirtualDisplayProviding {
+    func createDisplay(
+        _ configuration: VirtualDisplayConfiguration
+    ) throws(VirtualDisplayError)
+        -> any VirtualDisplayHandle
+    {
+        try createDisplay(configuration, spacerCount: 0)
+    }
 }
 
 /// One live virtual display.

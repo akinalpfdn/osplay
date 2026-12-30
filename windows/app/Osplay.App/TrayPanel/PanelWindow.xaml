@@ -247,6 +247,9 @@
       <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{x:Static res:Strings.MonitorsHint}"
                  Style="{StaticResource Osplay.Text.Caption}" />
 
+      <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{Binding Connection.ConnectHint}"
+                 Style="{StaticResource Osplay.Text.Caption}" />
+
       <!-- While connected: hide/show and disconnect. -->
       <StackPanel Visibility="{Binding Connection.IsSessionActive, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}">
         <WrapPanel Margin="{StaticResource Osplay.Thickness.SectionGap}">

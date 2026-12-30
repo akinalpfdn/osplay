@@ -29,6 +29,21 @@ final class AppSettings {
         didSet { save(statsHotkey, forKey: Key.statsHotkey) }
     }
 
+    /// Disconnects from the computer being viewed, or connects to the last one again.
+    var connectHotkey: Hotkey {
+        didSet { save(connectHotkey, forKey: Key.connectHotkey) }
+    }
+
+    /// When Osplay opens, this Mac views the last computer again as soon as that one shares.
+    var connectsAtLaunch: Bool {
+        didSet { defaults.set(connectsAtLaunch, forKey: Key.connectsAtLaunch) }
+    }
+
+    /// The last computer this Mac showed; nil before the first one and after it was revoked.
+    var lastHost: LastHost? {
+        didSet { save(lastHost, forKey: Key.lastHost) }
+    }
+
     /// A small box with fps, bitrate, round trip, loss and latency over the watched display.
     var showsStatsOverlay: Bool {
         didSet { defaults.set(showsStatsOverlay, forKey: Key.statsOverlay) }
@@ -79,6 +94,10 @@ final class AppSettings {
         viewerHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.viewerHotkey) ?? Tunables.Viewer.toggleHotkey
         swapHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.swapHotkey) ?? Tunables.Viewer.swapHotkey
         statsHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.statsHotkey) ?? Tunables.Viewer.statsHotkey
+        connectHotkey =
+            Self.load(Hotkey.self, from: defaults, forKey: Key.connectHotkey) ?? Tunables.Viewer.connectHotkey
+        connectsAtLaunch = defaults.bool(forKey: Key.connectsAtLaunch)
+        lastHost = Self.load(LastHost.self, from: defaults, forKey: Key.lastHost)
         showsStatsOverlay = defaults.bool(forKey: Key.statsOverlay)
         checksForUpdates = defaults.object(forKey: Key.checksForUpdates) as? Bool ?? true
         lastUpdateCheck = defaults.object(forKey: Key.lastUpdateCheck) as? Date
@@ -101,6 +120,11 @@ final class AppSettings {
 
     func setArrangement(_ arrangement: [ArrangedMonitor], for deviceID: String) {
         arrangements[deviceID] = arrangement.isEmpty ? nil : arrangement
+    }
+
+    /// A revoked or removed device is no longer gone back to by itself.
+    func forgetLastHost(_ deviceID: String) {
+        if lastHost?.deviceID == deviceID { lastHost = nil }
     }
 
     func hiDPIChoice(for deviceID: String) -> HiDPIChoice {
@@ -134,6 +158,9 @@ final class AppSettings {
         static let swapHotkey = "swapHotkey"
         static let statsHotkey = "statsHotkey"
         static let statsOverlay = "showsStatsOverlay"
+        static let connectHotkey = "connectHotkey"
+        static let connectsAtLaunch = "connectsAtLaunch"
+        static let lastHost = "lastHost"
         static let hiDPIChoices = "hiDPIChoices"
         static let onboarding = "hasCompletedOnboarding"
         static let playsSound = "playsSound"
@@ -143,4 +170,10 @@ final class AppSettings {
         static let checksForUpdates = "checksForUpdates"
         static let lastUpdateCheck = "lastUpdateCheck"
     }
+}
+
+/// The computer the connect shortcut and connecting at launch go back to.
+struct LastHost: Codable, Equatable, Sendable {
+    let deviceID: String
+    let name: String
 }

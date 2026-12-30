@@ -22,6 +22,7 @@ Record each run in the table at the end: date, build, network (wired or Wi-Fi ba
 | S4 | Hide and show | Viewer shortcut (⌃⌥⌘V / Ctrl+Alt+Shift+V) twice | Displays hide and come back; the host's bitrate drops to almost zero while hidden |
 | S5 | Role swap | Swap shortcut (⌃⌥⌘S / Ctrl+Alt+Shift+S) in S1, then again | UC1 becomes UC2 and back, about 4 s each, no pairing code |
 | S6 | Revoke | Settings › Devices → **Revoke** during a session | The session ends at once; the next connection is refused without a code |
+| S7 | Connect shortcut and connecting at launch | On the viewer: connect shortcut (⌃⌥⌘C / Ctrl+Alt+Shift+C) during S1 or S2, then again; turn on Settings › **Connect when Osplay opens**, quit Osplay on the viewer and open it again; revoke the host and press the shortcut | The first press disconnects, the second connects to the same computer without touching it; with the setting on the viewer connects by itself after it opens (off by default); after the revoke the shortcut only starts viewing; on the host the shortcut does nothing |
 
 ## Every direction and every monitor
 
@@ -33,7 +34,7 @@ app" means the installed OsplayHelper is older than the app (BUILDING.md: reinst
 |---|----------|-------|----------|
 | D1 | Mac → PC | UC1 with every PC monitor selected in the PC panel | One Mac virtual display per PC monitor, each on its monitor |
 | D2 | PC → Mac, external display | Connect an external display to the Mac; UC2 with both Mac displays selected | Two PC virtual monitors, one full screen on each Mac display |
-| D3 | PC → PC | A Windows laptop extends onto the two-monitor PC (PC panel: **Use as display**) | Two virtual monitors on the laptop, one on each PC monitor |
+| D3 | PC → PC | A Windows laptop extends onto the two-monitor PC (PC panel: **Use as display**); move the laptop's pointer onto each virtual monitor, over text and a window edge, with pointer trails off | Two virtual monitors on the laptop, one on each PC monitor; the pointer shows on the PC monitors and changes to the text beam and resize arrows (issue #56) |
 | D4 | Mac → Mac | A second Mac extends onto this Mac and its external display | One virtual display per offered display of this Mac |
 | D5 | Leaving one out | In D2, click one Mac display in the menu's picker (or one monitor in the PC panel in D1), connect | Only the selected displays get a virtual display; the choice is still there after quitting and starting Osplay again |
 | D6 | Viewer display unplugged | During D2, unplug the Mac's external display | Only that stream ends: its PC virtual monitor goes away, the other keeps streaming |
@@ -206,6 +207,8 @@ inside the same app and shows what that viewer hears.
 | Q3 | Copy diagnostics | Settings › Advanced → **Copy diagnostics**, paste into a text editor | Versions, settings and recent log lines; no device names, keys or IP addresses |
 | Q4 | Latency | TROUBLESHOOTING.md "Measuring latency" | Median under 40 ms wired, under 60 ms on 5 GHz Wi-Fi |
 | Q5 | One-hour session | UC1 with a video playing on one Mac display for 60 min | Memory of Osplay (Activity Monitor, Task Manager) does not grow after the first minutes; the overlay's frame rate stays the same as at the start |
+| Q6 | Virtual display GPU (Windows host) | Settings › Advanced: the picker lists Automatic and every GPU; on a PC with two GPUs choose the one with an H.264 encoder, then connect; change Quality while sharing and connect again | The displays render on the chosen GPU (Windows display settings › Advanced display) and Copy diagnostics names it; the first connection after a Quality or GPU change already uses the new value |
+| Q7 | Sidecar beside Osplay (Mac host, issue #71) | With an iPad on Sidecar, start a session (or the Debug loopback); reconnect Sidecar; then end and start the session again while Sidecar stays | The viewer always shows its own display and the iPad its own desktop; the log names every Osplay display's unit number and the spacers used |
 
 ## Results
 
@@ -217,3 +220,7 @@ inside the same app and shows what that viewer hears.
 | 2026-10-27 | `e00a28d` | Wi-Fi | T1 (Mac → iPad A16) | Pass | The iPad listed the Mac once Local Network access was granted |
 | 2026-10-27 | `8d766c6` | Wi-Fi | A1 (Mac → Galaxy S23 Ultra) | Pass | |
 | 2026-10-27 | `ed98792` | USB, Wi-Fi off | U1 (Mac → iPad A16 over the cable) | Pass | Pulling the cable ends the session at once |
+| 2026-12-12 | `278a0f6` | Wi-Fi | Q3, Q6 on a one-GPU PC (RTX 3080): picker, Quality change takes effect on the first connection, diagnostics name the capture GPU and the accepted encoder | Pass | Q6 on a two-GPU PC (issue #64) still to run; engine ctest 342/342 |
+| 2026-12-30 | `e147fd4` | Wi-Fi | Q7 on a MacBook Air M3 with an iPad on wireless Sidecar, Debug loopback | Pass | Both new sessions got Sidecar's unit 4 and were made again with one spacer (unit 5); the reconnected Sidecar took 4, so the in-session replacement ran only in the hardware tests |
+| 2026-12-30 | `77fd870` | Loopback | Windows viewer draws the host's pointer (issue #56): PC loopback at 1920×1080 60 Hz on VZ239 | Pass | Pointer visible throughout, I-beam and resize shapes, no blink, 0 decode errors in 1775 frames; mostly 30 fps (max 47), latency 15–30 ms; engine ctest 382/382 |
+| 2026-12-30 | `06d3c1d` | Wi-Fi | PC → Mac and Mac → PC with the dev build (PR #74 pointer, PR #75 connect race): connect, disconnect and connect again | Pass | Each connection on the first try |

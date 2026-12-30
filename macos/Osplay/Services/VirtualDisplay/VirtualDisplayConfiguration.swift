@@ -30,6 +30,8 @@ struct VirtualDisplayIdentity: Hashable, Sendable {
     /// "OSP" packed as an EDID manufacturer ID (three 5-bit letters). Not a registered PNP ID.
     static let osplayVendorID: UInt32 = 0x3E70
     static let osplayProductID: UInt32 = 0x0001
+    /// Spacer displays, which exist only while a display is made (`CGVirtualDisplayProvider`).
+    static let spacerProductID: UInt32 = 0x0002
 
     static func derived(peerID: Data, monitorIndex: Int) -> VirtualDisplayIdentity {
         var bytes = [UInt8](peerID)

@@ -121,6 +121,10 @@ internal static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult ListMonitors(NativeMonitor* monitors, nuint capacity, nuint* count);
 
+    [LibraryImport(_engine, EntryPoint = "osplay_engine_list_gpus")]
+    [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    public static partial EngineResult ListGpus(NativeGpu* gpus, nuint capacity, nuint* count);
+
     [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_set_overlay")]
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult ViewerSetOverlay(nint viewer, byte streamId, byte* text);

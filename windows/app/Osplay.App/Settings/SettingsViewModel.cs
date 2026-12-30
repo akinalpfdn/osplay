@@ -17,6 +17,32 @@ public sealed partial class SettingsViewModel : ObservableObject
         Connection = connection;
         Updates = updates;
         _startsWithWindows = StartupRegistration.IsEnabled;
+        _ = LoadGpusAsync();
+    }
+
+    /// <summary>Automatic, then this PC's GPUs; filled once the engine has listed them.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<GpuOption> _gpuOptions = [new GpuOption(string.Empty, Localization.Strings.SettingsGpuAutomatic)];
+
+    /// <summary>The GPU picker's choice; a null from the picker while its list is replaced is ignored.</summary>
+    public string? SelectedGpu
+    {
+        get => Settings.VirtualDisplayGpu;
+        set
+        {
+            if (value is not null && value != Settings.VirtualDisplayGpu)
+            {
+                Settings.VirtualDisplayGpu = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    private async Task LoadGpusAsync()
+    {
+        IReadOnlyList<GpuInfo> gpus = await EngineGpus.ListAsync().ConfigureAwait(true);
+        GpuOptions = GpuOption.For(gpus, Settings.VirtualDisplayGpu);
+        OnPropertyChanged(nameof(SelectedGpu)); // the picker selects it once its item exists
     }
 
     public AppSettings Settings { get; }
@@ -57,25 +83,36 @@ public sealed partial class SettingsViewModel : ObservableObject
     public HotkeyGesture ViewerHotkey
     {
         get => Settings.ViewerHotkey;
-        set => Take(value, [Settings.SwapHotkey, Settings.StatsHotkey], gesture => Settings.ViewerHotkey = gesture,
-            nameof(ViewerHotkey));
+        set => Take(value, [Settings.SwapHotkey, Settings.StatsHotkey, Settings.ConnectHotkey],
+            gesture => Settings.ViewerHotkey = gesture, nameof(ViewerHotkey));
     }
 
     /// <summary>The role swap shortcut; refused when it is the viewer's.</summary>
     public HotkeyGesture SwapHotkey
     {
         get => Settings.SwapHotkey;
-        set => Take(value, [Settings.ViewerHotkey, Settings.StatsHotkey], gesture => Settings.SwapHotkey = gesture,
-            nameof(SwapHotkey));
+        set => Take(value, [Settings.ViewerHotkey, Settings.StatsHotkey, Settings.ConnectHotkey],
+            gesture => Settings.SwapHotkey = gesture, nameof(SwapHotkey));
     }
 
     /// <summary>The stats overlay shortcut; refused when it is one of the others.</summary>
     public HotkeyGesture StatsHotkey
     {
         get => Settings.StatsHotkey;
-        set => Take(value, [Settings.ViewerHotkey, Settings.SwapHotkey], gesture => Settings.StatsHotkey = gesture,
-            nameof(StatsHotkey));
+        set => Take(value, [Settings.ViewerHotkey, Settings.SwapHotkey, Settings.ConnectHotkey],
+            gesture => Settings.StatsHotkey = gesture, nameof(StatsHotkey));
     }
+
+    /// <summary>The connect shortcut; refused when it is one of the others. It applies at once.</summary>
+    public HotkeyGesture ConnectHotkey
+    {
+        get => Settings.ConnectHotkey;
+        set => Take(value, [Settings.ViewerHotkey, Settings.SwapHotkey, Settings.StatsHotkey],
+            gesture => Settings.ConnectHotkey = gesture, nameof(ConnectHotkey));
+    }
+
+    [RelayCommand]
+    private void ResetConnectHotkey() => ConnectHotkey = HotkeyGesture.DefaultConnect;
 
     [RelayCommand]
     private void ResetStatsHotkey() => StatsHotkey = HotkeyGesture.DefaultStats;
@@ -118,10 +155,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }).ConfigureAwait(true);
         IReadOnlyList<string> lines = await Task.Run(() => DiagnosticsReport.RecentLogLines(AppTunables.DiagnosticsLogLines))
             .ConfigureAwait(true);
+        IReadOnlyList<GpuInfo> gpus = await EngineGpus.ListAsync().ConfigureAwait(true);
         var report = new DiagnosticsReport(
             UpdateChecker.CurrentVersion.ToString(3), coreVersion, System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             [
                 ("Quality", Settings.Quality.ToString()),
+                ("Virtual display GPU", Settings.VirtualDisplayGpu.Length == 0 ? "Automatic" : Settings.VirtualDisplayGpu),
+                ("GPUs", GpuOption.Describe(gpus)),
                 ("Stream size", Settings.StreamSize.ToString()),
                 ("Stats overlay", Settings.ShowsStatsOverlay.ToString()),
                 ("Start with Windows", StartsWithWindows.ToString()),

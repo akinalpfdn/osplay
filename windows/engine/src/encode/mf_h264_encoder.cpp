@@ -1,8 +1,13 @@
 #include "encode/mf_h264_encoder.hpp"
 
+#include "encode/encoder_report.hpp"
+#include "encode/gpu_encoders.hpp"
+
 #include <mferror.h>
 #include <propvarutil.h>
 
+#include <format>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -38,6 +43,24 @@ std::vector<ComPtr<IMFActivate>> hardware_encoders() {
     }
     CoTaskMemFree(static_cast<void*>(activates));
     return encoders;
+}
+
+/// The encoder's name and hardware vendor for the log, e.g. "AMDh264Encoder [VEN_1002]".
+std::string encoder_name(IMFActivate* activate) {
+    std::string name = "(unnamed)";
+    LPWSTR text = nullptr;
+    UINT32 length = 0;
+    if (SUCCEEDED(activate->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &text, &length))) {
+        name = utf8(text);
+        CoTaskMemFree(text);
+    }
+    text = nullptr;
+    if (SUCCEEDED(
+            activate->GetAllocatedString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &text, &length))) {
+        name += " [" + utf8(text) + "]";
+        CoTaskMemFree(text);
+    }
+    return name;
 }
 
 HRESULT set_codec_value(ICodecAPI* api, const GUID& property, UINT32 value) {
@@ -84,52 +107,82 @@ MfH264Encoder::~MfH264Encoder() {
 }
 
 win::Expected<std::unique_ptr<MfH264Encoder>, PipelineError>
-MfH264Encoder::create(ID3D11Device* device, const StreamSettings& settings, const Output& output) {
+MfH264Encoder::create(ID3D11Device* device, const StreamSettings& settings, const Output& output,
+                      const Log& log) {
     using Result = win::Expected<std::unique_ptr<MfH264Encoder>, PipelineError>;
+    const std::vector<ComPtr<IMFActivate>> encoders = hardware_encoders();
+    if (encoders.empty()) {
+        log(DiagnosticLevel::Warning, "Media Foundation lists no hardware H.264 encoder");
+    }
     // Every encoder the system lists, not just the first: a laptop with integrated and discrete
     // graphics lists one per GPU, and only the one on the captured monitor's GPU accepts the
     // device. The order says nothing about that, so whichever accepts the settings is used.
-    for (const ComPtr<IMFActivate>& activate : hardware_encoders()) {
+    for (const ComPtr<IMFActivate>& activate : encoders) {
+        const std::string name = encoder_name(activate.Get());
         ComPtr<IMFTransform> transform;
-        if (FAILED(activate->ActivateObject(IID_PPV_ARGS(&transform)))) {
+        if (const HRESULT activated = activate->ActivateObject(IID_PPV_ARGS(&transform));
+            FAILED(activated)) {
+            log(DiagnosticLevel::Warning,
+                std::format("Encoder {} refused: activation ({})", name, hresult_text(activated)));
             continue;
         }
         // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): the constructor is private
         std::unique_ptr<MfH264Encoder> encoder(new MfH264Encoder(std::move(transform), output));
-        if (encoder->configure(device, settings)) {
+        const std::string refusal = encoder->configure(device, settings);
+        if (refusal.empty()) {
+            log(DiagnosticLevel::Info, std::format("Encoder {} accepted the capture", name));
             return {std::move(encoder)};
         }
+        log(DiagnosticLevel::Warning, std::format("Encoder {} refused: {}", name, refusal));
         encoder.reset();
         static_cast<void>(activate->ShutdownObject()); // frees what the refused encoder holds
     }
     return Result::failure(PipelineError::EncoderUnavailable);
 }
 
-bool MfH264Encoder::configure(ID3D11Device* device, const StreamSettings& settings) {
+std::string MfH264Encoder::configure(ID3D11Device* device, const StreamSettings& settings) {
+    const auto failed = [](std::string_view step, HRESULT result) {
+        return std::format("{} ({})", step, hresult_text(result));
+    };
     ComPtr<IMFAttributes> attributes;
-    if (FAILED(transform_->GetAttributes(&attributes))) {
-        return false;
+    if (const HRESULT got = transform_->GetAttributes(&attributes); FAILED(got)) {
+        return failed("attributes", got);
     }
     UINT32 is_async = FALSE;
     // Hardware encoders are asynchronous and must be unlocked before use.
-    if (FAILED(attributes->GetUINT32(MF_TRANSFORM_ASYNC, &is_async)) || is_async == FALSE ||
-        FAILED(attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE)) ||
-        FAILED(transform_.As(&events_))) {
-        return false;
+    if (const HRESULT got = attributes->GetUINT32(MF_TRANSFORM_ASYNC, &is_async); FAILED(got)) {
+        return failed("asynchronous attribute", got);
+    }
+    if (is_async == FALSE) {
+        return "not asynchronous";
+    }
+    if (const HRESULT unlocked = attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
+        FAILED(unlocked)) {
+        return failed("asynchronous unlock", unlocked);
+    }
+    if (const HRESULT events = transform_.As(&events_); FAILED(events)) {
+        return failed("event generator", events);
     }
     static_cast<void>(attributes->SetUINT32(MF_LOW_LATENCY, TRUE)); // optional hint
 
     UINT token = 0;
-    if (FAILED(MFCreateDXGIDeviceManager(&token, &device_manager_)) ||
-        FAILED(device_manager_->ResetDevice(device, token)) ||
-        FAILED(transform_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
-                                          reinterpret_cast<ULONG_PTR>(device_manager_.Get())))) {
-        return false;
+    if (const HRESULT created = MFCreateDXGIDeviceManager(&token, &device_manager_);
+        FAILED(created)) {
+        return failed("device manager", created);
+    }
+    if (const HRESULT reset = device_manager_->ResetDevice(device, token); FAILED(reset)) {
+        return failed("device manager reset", reset);
+    }
+    // An encoder of another GPU refuses the capture's device here.
+    if (const HRESULT set = transform_->ProcessMessage(
+            MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(device_manager_.Get()));
+        FAILED(set)) {
+        return failed("capture GPU's device", set);
     }
 
     if (const HRESULT ids = transform_->GetStreamIDs(1, &input_id_, 1, &output_id_);
         FAILED(ids) && ids != E_NOTIMPL) {
-        return false;
+        return failed("stream IDs", ids);
     }
 
     // Output first: encoders derive the accepted input types from it.
@@ -137,19 +190,23 @@ bool MfH264Encoder::configure(ID3D11Device* device, const StreamSettings& settin
     if (output_type == nullptr ||
         FAILED(output_type->SetUINT32(MF_MT_AVG_BITRATE, settings.bitrate_kbps * 1000U)) ||
         FAILED(output_type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High))) {
-        return false;
+        return "output type could not be built";
     }
     // BT.709, studio range: what the video processor produces.
     static_cast<void>(output_type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709));
     static_cast<void>(output_type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
     static_cast<void>(output_type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
     static_cast<void>(output_type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
-    if (FAILED(transform_->SetOutputType(output_id_, output_type.Get(), 0))) {
-        return false;
+    if (const HRESULT set = transform_->SetOutputType(output_id_, output_type.Get(), 0);
+        FAILED(set)) {
+        return failed("output type", set);
     }
     auto input_type = video_type(MFVideoFormat_NV12, settings);
-    if (input_type == nullptr || FAILED(transform_->SetInputType(input_id_, input_type.Get(), 0))) {
-        return false;
+    if (input_type == nullptr) {
+        return "input type could not be built";
+    }
+    if (const HRESULT set = transform_->SetInputType(input_id_, input_type.Get(), 0); FAILED(set)) {
+        return failed("input type", set);
     }
 
     if (SUCCEEDED(transform_.As(&codec_api_))) {
@@ -169,9 +226,14 @@ bool MfH264Encoder::configure(ID3D11Device* device, const StreamSettings& settin
     frame_duration_ = settings.refresh_millihertz == 0
                           ? 0
                           : kHundredNanosecondsPerSecond * 1000 / settings.refresh_millihertz;
-    return SUCCEEDED(transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0)) &&
-           SUCCEEDED(transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)) &&
-           SUCCEEDED(transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
+    for (const MFT_MESSAGE_TYPE message :
+         {MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+          MFT_MESSAGE_NOTIFY_START_OF_STREAM}) {
+        if (const HRESULT started = transform_->ProcessMessage(message, 0); FAILED(started)) {
+            return failed("start of streaming", started);
+        }
+    }
+    return {};
 }
 
 void MfH264Encoder::submit(ID3D11Texture2D* nv12, std::int64_t sample_time, bool keyframe) {

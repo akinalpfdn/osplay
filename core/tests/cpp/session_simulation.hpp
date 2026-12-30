@@ -46,6 +46,8 @@ public:
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> cursor_shapes;
     std::vector<std::uint8_t> stopped_streams;
     std::vector<protocol::CursorPosition> cursor_positions;
+    /// For each position: how many shapes had arrived before it.
+    std::vector<std::size_t> shapes_before_position;
     TrustDecision trust = TrustDecision::Trusted;
     std::vector<SessionState> states;
     std::optional<Error> close_reason;
@@ -103,6 +105,7 @@ public:
     }
     void on_cursor_position(const protocol::CursorPosition& position) override {
         cursor_positions.push_back(position);
+        shapes_before_position.push_back(cursor_shapes.size());
     }
     void on_stats(const session::SessionStats& latest) override { stats = latest; }
     void on_role_swap_request(const crypto::Key& key) override {

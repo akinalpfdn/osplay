@@ -82,7 +82,7 @@ std::string describe(const protocol::StreamConfig& stream) {
            std::to_string(stream.bitrate_kbps) + " kbps";
 }
 
-/// Totals are since the stream started; `nacks` only counts on a viewer.
+/// Totals are since the stream started; `nacks` are those sent on a viewer and received on a host.
 std::string describe(const StreamStats& stream, std::uint32_t rtt_us, std::uint64_t nacks) {
     return "Stream " + std::to_string(stream.stream_id) + ": " +
            std::to_string(stream.frames_per_second) + " fps, " +
@@ -122,14 +122,14 @@ struct SessionEngine::HostStream {
     std::uint64_t frames_in_window = 0;
     std::uint64_t bytes_in_window = 0;
     std::uint64_t retransmitted = 0;
+    std::uint64_t nacks_received = 0;
     std::uint64_t keyframe_requests = 0;
     BitrateController bitrate;
     /// Fragments sent and resent since the last receiver report.
     std::uint64_t fragments_since_report = 0;
     std::uint64_t resent_since_report = 0;
-    /// The current cursor shape, resent after every keyframe; `cursor_shape.bgra` views this.
-    std::vector<std::uint8_t> cursor_image;
-    std::optional<media::CursorShape> cursor_shape;
+    /// The current cursor shape and position, resent after every keyframe.
+    HostCursor cursor;
 };
 
 class SessionEngine::ReassemblyAdapter final : public media::ReassemblySink {
@@ -176,7 +176,7 @@ struct SessionEngine::ViewerStream {
     std::uint16_t last_loss_permille = 0;
     std::uint32_t last_latency_us = 0;
     media::CursorShapeAssembler cursor_assembler;
-    std::optional<std::uint64_t> last_cursor_time;
+    std::optional<protocol::CursorPosition> last_cursor_position;
     std::optional<TimePoint> missing_shape_since;
 };
 
@@ -598,10 +598,20 @@ Status<Error> SessionEngine::configure_streams(const std::vector<protocol::Strea
     }
     session_token_ = token;
     for (const auto& stream : streams) {
-        host_streams_.emplace(stream.stream_id,
-                              std::make_unique<HostStream>(stream, config_.tunables));
+        auto host_stream = std::make_unique<HostStream>(stream, config_.tunables);
+        if (const auto early = early_cursors_.find(stream.stream_id);
+            early != early_cursors_.end()) {
+            // Pushed while the stream was being set up; the stream sends it once it starts, with
+            // its first keyframe, and repeats it from then on.
+            host_stream->cursor = std::move(early->second);
+            if (host_stream->cursor.shape) {
+                host_stream->cursor.shape->bgra = host_stream->cursor.image;
+            }
+        }
+        host_streams_.emplace(stream.stream_id, std::move(host_stream));
         log(LogLevel::Info, describe(stream));
     }
+    early_cursors_.clear();
     send(protocol::MediaSetup{.udp_port = transport_.local_media_port(), .session_token = token},
          now);
     for (const auto& stream : streams) {
@@ -783,6 +793,7 @@ void SessionEngine::handle_nack(const protocol::Nack& nack, TimePoint /*now*/) {
         return;
     }
     HostStream& stream = *it->second;
+    ++stream.nacks_received;
     const media::AccessUnit* unit = stream.cache.find(nack.frame_id);
     if (unit == nullptr) {
         return; // evicted: the viewer will drop the frame and ask for a keyframe
@@ -1136,45 +1147,61 @@ void SessionEngine::send_fragments(const std::vector<protocol::VideoFragment>& f
     }
 }
 
+SessionEngine::HostCursor* SessionEngine::host_cursor(std::uint8_t stream_id) {
+    if (const auto it = host_streams_.find(stream_id); it != host_streams_.end()) {
+        return &it->second->cursor;
+    }
+    // The capture may report the cursor before the streams are configured; kept for them.
+    const bool configured = session_token_.has_value();
+    if (configured || stream_id >= protocol::kMaxStreams) {
+        return nullptr;
+    }
+    return &early_cursors_[stream_id];
+}
+
 Status<Error> SessionEngine::push_cursor_shape(const media::CursorShape& shape, TimePoint now) {
     static_cast<void>(now);
-    const auto it = host_streams_.find(shape.stream_id);
-    if (config_.role != protocol::Role::Host || it == host_streams_.end() ||
-        (state_ != SessionState::Streaming && state_ != SessionState::Paused)) {
+    if (config_.role != protocol::Role::Host || state_ == SessionState::Closed) {
         return Status<Error>::failure(Error::InvalidState);
     }
     if (const auto valid = media::split_cursor_shape(shape, cursor_fragments_); !valid) {
         return valid;
     }
-    HostStream& stream = *it->second;
-    stream.cursor_image.assign(shape.bgra.begin(), shape.bgra.end());
-    stream.cursor_shape = shape;
-    stream.cursor_shape->bgra = stream.cursor_image;
-    send_cursor_shape(stream);
+    HostCursor* cursor = host_cursor(shape.stream_id);
+    if (cursor == nullptr) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    cursor->image.assign(shape.bgra.begin(), shape.bgra.end());
+    cursor->shape = shape;
+    cursor->shape->bgra = cursor->image;
+    if (const auto it = host_streams_.find(shape.stream_id); it != host_streams_.end()) {
+        send_cursor_shape(*it->second);
+    }
     return Status<Error>::ok();
 }
 
 Status<Error> SessionEngine::push_cursor_position(const protocol::CursorPosition& position,
                                                   TimePoint now) {
-    static_cast<void>(now);
-    const auto it = host_streams_.find(position.stream_id);
-    if (config_.role != protocol::Role::Host || it == host_streams_.end() ||
-        (state_ != SessionState::Streaming && state_ != SessionState::Paused)) {
+    if (config_.role != protocol::Role::Host || state_ == SessionState::Closed) {
         return Status<Error>::failure(Error::InvalidState);
     }
-    const HostStream& stream = *it->second;
-    if (stream.started && !stream.paused &&
-        !seal_and_send({.sequence = next_sequence_++, .body = position})) {
-        log(LogLevel::Error, "Could not send a cursor position");
+    HostCursor* cursor = host_cursor(position.stream_id);
+    if (cursor == nullptr) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    cursor->position = position;
+    cursor->position_sent.reset(); // repeated only once it has really been sent
+    if (const auto it = host_streams_.find(position.stream_id); it != host_streams_.end()) {
+        send_cursor_position(*it->second, now);
     }
     return Status<Error>::ok();
 }
 
 void SessionEngine::send_cursor_shape(const HostStream& stream) {
-    if (!stream.cursor_shape || !stream.started || stream.paused) {
+    if (!stream.cursor.shape || !stream.started || stream.paused) {
         return;
     }
-    if (!media::split_cursor_shape(*stream.cursor_shape, cursor_fragments_)) {
+    if (!media::split_cursor_shape(*stream.cursor.shape, cursor_fragments_)) {
         return; // validated when it was pushed
     }
     for (const auto& fragment : cursor_fragments_) {
@@ -1183,6 +1210,19 @@ void SessionEngine::send_cursor_shape(const HostStream& stream) {
             return;
         }
     }
+}
+
+void SessionEngine::send_cursor_position(HostStream& stream, TimePoint now) {
+    HostCursor& cursor = stream.cursor;
+    if (!cursor.position || !stream.started || stream.paused) {
+        return;
+    }
+    if (!seal_and_send({.sequence = next_sequence_++, .body = *cursor.position})) {
+        log(LogLevel::Error, "Could not send a cursor position");
+        return;
+    }
+    cursor.position_sent = now;
+    cursor.position_repeats = 0;
 }
 
 void SessionEngine::deliver_cursor_shape(const protocol::CursorShapeFragment& fragment) {
@@ -1202,11 +1242,15 @@ void SessionEngine::deliver_cursor_position(const protocol::CursorPosition& posi
         return;
     }
     ViewerStream& stream = *it->second;
-    if (stream.last_cursor_time && position.capture_time_us < *stream.last_cursor_time) {
+    if (stream.last_cursor_position &&
+        position.capture_time_us < stream.last_cursor_position->capture_time_us) {
         return; // reordered: a newer position was already shown
     }
-    stream.last_cursor_time = position.capture_time_us;
-    observer_.on_cursor_position(position);
+    // The host repeats its newest position in case it was lost; the app sees it once.
+    if (stream.last_cursor_position != position) {
+        stream.last_cursor_position = position;
+        observer_.on_cursor_position(position);
+    }
 
     // The shape travels without retransmission; when it was lost, a keyframe brings it again.
     if (!position.visible || stream.cursor_assembler.completed_shape() == position.shape_id) {
@@ -1274,7 +1318,9 @@ Status<Error> SessionEngine::push_access_unit(const media::AccessUnit& unit, Tim
     stream.last_frame_sent = now;
     stream.tail_repeats = 0;
     if (unit.keyframe) {
-        send_cursor_shape(stream); // a viewer that joined or lost packets gets the cursor back
+        // A viewer that joined or lost packets gets the cursor back.
+        send_cursor_shape(stream);
+        send_cursor_position(stream, now);
     }
     ++stream.frames_in_window;
     stream.bytes_in_window += unit.data.size();
@@ -1382,6 +1428,25 @@ void SessionEngine::repeat_tails(TimePoint now) {
     }
 }
 
+void SessionEngine::repeat_cursor_positions(TimePoint now) {
+    if (config_.role != protocol::Role::Host) {
+        return;
+    }
+    const auto& delays = config_.tunables.cursor_position_repeat_delays;
+    for (auto& [id, stream] : host_streams_) {
+        HostCursor& cursor = stream->cursor;
+        if (!cursor.position || !cursor.position_sent || !stream->started || stream->paused ||
+            cursor.position_repeats >= delays.size() ||
+            now - *cursor.position_sent < delays.at(cursor.position_repeats)) {
+            continue;
+        }
+        ++cursor.position_repeats;
+        if (!seal_and_send({.sequence = next_sequence_++, .body = *cursor.position})) {
+            log(LogLevel::Error, "Could not send a cursor position");
+        }
+    }
+}
+
 void SessionEngine::on_timer(TimePoint now) {
     if (state_ == SessionState::Closed) {
         return;
@@ -1429,6 +1494,7 @@ void SessionEngine::on_timer(TimePoint now) {
     expire_role_swap(now);
     send_paced(now);
     repeat_tails(now);
+    repeat_cursor_positions(now);
     if (now >= next_stats_) {
         publish_stats(now);
         next_stats_ = now + tunables.stats_interval;
@@ -1504,10 +1570,14 @@ void SessionEngine::publish_stats(TimePoint now) {
                     std::to_string(stats.audio->underruns));
         }
         for (const auto& stream : stats.streams) {
-            const auto viewer = viewer_streams_.find(stream.stream_id);
-            const std::uint64_t nacks = viewer == viewer_streams_.end()
-                                            ? 0
-                                            : viewer->second->reassembler.stats().nacks_sent;
+            std::uint64_t nacks = 0;
+            if (const auto viewer = viewer_streams_.find(stream.stream_id);
+                viewer != viewer_streams_.end()) {
+                nacks = viewer->second->reassembler.stats().nacks_sent;
+            } else if (const auto host = host_streams_.find(stream.stream_id);
+                       host != host_streams_.end()) {
+                nacks = host->second->nacks_received;
+            }
             log(LogLevel::Info, describe(stream, stats.rtt_us, nacks));
         }
     }
