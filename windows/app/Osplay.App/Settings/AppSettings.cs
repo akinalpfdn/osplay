@@ -34,7 +34,7 @@ public sealed partial class AppSettings : ObservableObject
     [ObservableProperty]
     private HotkeyGesture _statsHotkey = HotkeyGesture.DefaultStats;
 
-    /// <summary>Disconnects from the last viewed computer and connects to it again.</summary>
+    /// <summary>Disconnects from the computer being viewed, or connects to the last one again.</summary>
     [ObservableProperty]
     private HotkeyGesture _connectHotkey = HotkeyGesture.DefaultConnect;
 

@@ -232,7 +232,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>The viewer hotkey, for hints ("Ctrl+Alt+Shift+V hides and shows the display").</summary>
     public string HotkeyHint => LocalizedText.Format(Localization.Strings.ViewerHotkeyHint, _settings.ViewerHotkey.DisplayText);
 
-    /// <summary>"Ctrl+Alt+Shift+C disconnects and connects again", or that another program owns the shortcut.</summary>
+    /// <summary>What the connect shortcut does, or that another program owns it.</summary>
     public string ConnectHint => LocalizedText.Format(
         IsConnectHotkeyTaken ? Localization.Strings.ConnectHotkeyTaken : Localization.Strings.ConnectHint,
         _settings.ConnectHotkey.DisplayText);

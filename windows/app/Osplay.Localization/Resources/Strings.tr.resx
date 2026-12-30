@@ -364,7 +364,7 @@
     <value>Bağlıyken her uygulamada çalışır: ekran olarak kullanılan bilgisayar, yeniden eşleştirmeden diğerini genişletmeye başlar. Yeni kısayol bir sonraki bağlantıdan itibaren geçerli olur.</value>
   </data>
   <data name="ConnectHint" xml:space="preserve">
-    <value>{0} bağlantıyı keser ve yeniden bağlar.</value>
+    <value>{0} izlediğiniz bilgisayarla bağlantıyı keser ya da sonuncusuna yeniden bağlanır.</value>
   </data>
   <data name="ConnectHotkeyTaken" xml:space="preserve">
     <value>{0} başka bir program tarafından kullanılıyor; Ayarlar'da başka bir bağlantı kısayolu seçin.</value>
@@ -373,7 +373,7 @@
     <value>Bağlan ve bağlantıyı kes</value>
   </data>
   <data name="SettingsConnectHotkeyDetail" xml:space="preserve">
-    <value>Osplay açıkken her uygulamada çalışır: diğer bilgisayarla bağlantıyı keser, ardından sonuncusuna yeniden bağlanır.</value>
+    <value>Osplay açıkken her uygulamada çalışır: bir bilgisayarı izlerken bağlantıyı keser, izlemiyorken sonuncusuna yeniden bağlanır.</value>
   </data>
   <data name="SettingsConnectsAtLaunch" xml:space="preserve">
     <value>Osplay açıldığında bağlan</value>
@@ -497,5 +497,20 @@
   </data>
   <data name="PcNetworkQrName" xml:space="preserve">
     <value>Ağa katılmak için QR kod</value>
+  </data>
+  <data name="SettingsGpuTitle" xml:space="preserve">
+    <value>Sanal ekran GPU'su</value>
+  </data>
+  <data name="SettingsGpuAutomatic" xml:space="preserve">
+    <value>Otomatik</value>
+  </data>
+  <data name="SettingsGpuNoEncoder" xml:space="preserve">
+    <value>{0} (H.264 kodlayıcısı yok)</value>
+  </data>
+  <data name="SettingsGpuMissing" xml:space="preserve">
+    <value>{0} (bulunamadı)</value>
+  </data>
+  <data name="SettingsGpuHint" xml:space="preserve">
+    <value>Bu PC'nin genişlediği ekranları çizen ve kodlayan GPU. Paylaşım “Donanım video kodlayıcısı yok” hatasıyla bitiyorsa H.264 kodlayıcısı olan bir GPU seçin. Bir sonraki bağlantıda geçerli olur.</value>
   </data>
 </root>
